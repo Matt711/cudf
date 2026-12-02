@@ -10,7 +10,7 @@ import dataclasses
 import json
 import os
 import textwrap
-from typing import TYPE_CHECKING, Literal, TypedDict, cast
+from typing import TYPE_CHECKING, Literal, TypedDict
 
 import kvikio
 
@@ -529,7 +529,18 @@ class StreamingOptions:
         ``ConfigOptions.from_polars_engine`` handles environment variables for
         any omitted fields.
         """
-        return cast("EngineOptions", _category_opts(self, "engine"))
+        result: EngineOptions = {}
+        if not isinstance(self.raise_on_fail, Unspecified):
+            result["raise_on_fail"] = self.raise_on_fail
+        if not isinstance(self.parquet_options, Unspecified):
+            result["parquet_options"] = self.parquet_options
+        if not isinstance(self.memory_resource_config, Unspecified):
+            result["memory_resource_config"] = self.memory_resource_config
+        if not isinstance(self.hardware_binding, Unspecified):
+            result["hardware_binding"] = self.hardware_binding
+        if not isinstance(self.allow_gpu_sharing, Unspecified):
+            result["allow_gpu_sharing"] = self.allow_gpu_sharing
+        return result
 
     def to_dict(self) -> dict[str, object]:
         """

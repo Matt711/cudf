@@ -28,7 +28,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, TypeVar, cast
+from typing import TYPE_CHECKING, Literal, NamedTuple, TypeVar
 
 import kvikio
 import kvikio.defaults
@@ -37,7 +37,7 @@ import pylibcudf.utils
 
 if TYPE_CHECKING:
     import uuid
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
     from concurrent.futures import ThreadPoolExecutor
 
     import distributed
@@ -73,6 +73,7 @@ __all__ = [
     "StreamingExecutor",
     "StreamingFallbackMode",
     "Unspecified",
+    "parse_quent_context",
     "resolve_quent_context",
     "resolve_quent_output_root",
 ]
@@ -127,9 +128,9 @@ class MaxConcurrentIOTasks:
         try:
             return int(raw)
         except ValueError:
-            value = json.loads(raw)
+            value: int | dict[str, int] | None = json.loads(raw)
             MaxConcurrentIOTasks.from_config(value)
-            return cast("dict[str, int]", value)
+            return value
 
     @classmethod
     def from_config(
@@ -273,7 +274,9 @@ def _make_default_factory[T, DefaultT](
 
 
 def _as_int(value: object) -> int:
-    return int(cast("str | int", value))
+    if isinstance(value, (str, int)):
+        return int(value)
+    raise TypeError(f"Expected an int or a string, got {value!r}")
 
 
 def resolve_kvikio_statistics(executor_options: dict[str, object]) -> bool:
@@ -283,7 +286,11 @@ def resolve_kvikio_statistics(executor_options: dict[str, object]) -> bool:
         value = os.environ.get("CUDF_POLARS__EXECUTOR__KVIKIO_STATISTICS")
         if value is None:
             return False
-    return value if isinstance(value, bool) else _bool_converter(cast("str", value))
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return _bool_converter(value)
+    raise TypeError(f"kvikio_statistics must be a bool or a string, got {value!r}")
 
 
 def resolve_kvikio_nthreads(
@@ -410,51 +417,59 @@ def resolve_kvikio_request_ceiling(executor_options: dict[str, object]) -> int:
     )
 
 
+class KvikioSettings(NamedTuple):
+    """The resolved ``kvikio_*`` executor options."""
+
+    nthreads: int | None
+    statistics: bool
+    remote_io_backend: kvikio.RemoteIOBackend
+    task_size: int
+    bounce_buffer_bytes: int
+    reactor_count: int
+    request_ceiling: int
+
+
 def resolve_kvikio_executor_options(
     executor_options: dict[str, object],
-) -> dict[str, object]:
+) -> KvikioSettings:
     """
-    Resolve every ``kvikio_*`` executor option in place, via ``setdefault``.
+    Resolve every ``kvikio_*`` executor option and store it in ``executor_options``.
 
-    Existing keys (already resolved, e.g. carried over across a ``_reset``) are
-    left untouched. ``kvikio_remote_io_backend`` is resolved first since
-    ``kvikio_nthreads`` and ``kvikio_task_size`` default differently depending
-    on it; the shared, single source of truth for that ordering lives here so
-    the dask/ray/spmd engines don't each re-implement it.
+    Values already present (e.g. carried over across a ``_reset``) take
+    precedence over environment variables and defaults, and are validated.
+    ``kvikio_remote_io_backend`` is resolved first since ``kvikio_nthreads``
+    and ``kvikio_task_size`` default differently depending on it; the shared,
+    single source of truth for that ordering lives here so the dask/ray/spmd
+    engines don't each re-implement it.
+
+    Returns
+    -------
+    The resolved settings, with their types checked.
     """
-    executor_options.setdefault(
-        "kvikio_statistics", resolve_kvikio_statistics(executor_options)
+    remote_io_backend = resolve_kvikio_remote_io_backend(executor_options)
+    nthreads = (
+        None
+        if "kvikio_nthreads" in executor_options
+        and executor_options["kvikio_nthreads"] is None
+        else resolve_kvikio_nthreads(
+            executor_options, remote_io_backend=remote_io_backend
+        )
     )
-    executor_options.setdefault(
-        "kvikio_remote_io_backend",
-        resolve_kvikio_remote_io_backend(executor_options),
-    )
-    executor_options.setdefault(
-        "kvikio_nthreads",
-        resolve_kvikio_nthreads(
-            executor_options,
-            remote_io_backend=executor_options["kvikio_remote_io_backend"],
+    settings = KvikioSettings(
+        nthreads=nthreads,
+        statistics=resolve_kvikio_statistics(executor_options),
+        remote_io_backend=remote_io_backend,
+        task_size=resolve_kvikio_task_size(
+            executor_options, remote_io_backend=remote_io_backend
         ),
+        bounce_buffer_bytes=resolve_kvikio_bounce_buffer_bytes(executor_options),
+        reactor_count=resolve_kvikio_reactor_count(executor_options),
+        request_ceiling=resolve_kvikio_request_ceiling(executor_options),
     )
-    executor_options.setdefault(
-        "kvikio_task_size",
-        resolve_kvikio_task_size(
-            executor_options,
-            remote_io_backend=executor_options["kvikio_remote_io_backend"],
-        ),
+    executor_options.update(
+        {f"kvikio_{name}": value for name, value in settings._asdict().items()}
     )
-    executor_options.setdefault(
-        "kvikio_bounce_buffer_bytes",
-        resolve_kvikio_bounce_buffer_bytes(executor_options),
-    )
-    executor_options.setdefault(
-        "kvikio_reactor_count", resolve_kvikio_reactor_count(executor_options)
-    )
-    executor_options.setdefault(
-        "kvikio_request_ceiling",
-        resolve_kvikio_request_ceiling(executor_options),
-    )
-    return executor_options
+    return settings
 
 
 # kvikio.defaults property names that configure_kvikio may pass to
@@ -566,12 +581,29 @@ def _quent_context_converter(v: str) -> QuentConfig | None:
             return None
 
 
+def parse_quent_context(value: object) -> QuentConfig | None:
+    """Check that ``value`` is a Quent configuration or ``None``."""
+    from cudf_polars.quent._context import QuentConfig
+
+    if value is None or isinstance(value, QuentConfig):
+        return value
+    raise TypeError(f"quent_context must be a QuentConfig or None, got {value!r}")
+
+
+def resolve_num_py_executors(executor_options: Mapping[str, object]) -> int:
+    """Return ``num_py_executors`` from executor options, defaulting to 8."""
+    value = executor_options.get("num_py_executors", 8)
+    if isinstance(value, int):
+        return value
+    raise TypeError("num_py_executors must be an int")
+
+
 def resolve_quent_context(
     executor_options: dict[str, object],
 ) -> QuentConfig | None:
     """Resolve the Quent context, preserving an explicitly supplied value."""
     if "quent_context" in executor_options:
-        return cast("QuentConfig | None", executor_options["quent_context"])
+        return parse_quent_context(executor_options["quent_context"])
     value = os.environ.get("CUDF_POLARS__EXECUTOR__QUENT_CONTEXT")
     return None if value is None else _quent_context_converter(value)
 

@@ -11,7 +11,7 @@ import logging
 import os
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import distributed
 import distributed.system
@@ -35,6 +35,8 @@ from cudf_polars.engine.core import (
     StreamingEngine,
     check_reserved_keys,
     drop_if_replicated,
+    engine_hardware_binding,
+    engine_memory_resource_config,
     evaluate_on_rank,
     make_kvikio_monitor,
     reset_kvikio_monitor,
@@ -42,10 +44,7 @@ from cudf_polars.engine.core import (
     resolve_rapidsmpf_options,
     take_io_summary,
 )
-from cudf_polars.engine.hardware_binding import (
-    HardwareBindingPolicy,
-    bind_to_gpu,
-)
+from cudf_polars.engine.hardware_binding import bind_to_gpu
 from cudf_polars.engine.persisted_result import (
     PersistedBackend,
     execute_persisted_query,
@@ -60,7 +59,9 @@ from cudf_polars.utils.config import (
     DaskContext,
     MemoryResourceConfig,
     configure_kvikio,
+    parse_quent_context,
     resolve_kvikio_executor_options,
+    resolve_num_py_executors,
     resolve_quent_context,
 )
 
@@ -76,6 +77,7 @@ if TYPE_CHECKING:
     import cudf_polars.quent
     from cudf_polars.dsl.ir import IR
     from cudf_polars.engine.core import T
+    from cudf_polars.engine.hardware_binding import HardwareBindingPolicy
     from cudf_polars.engine.options import StreamingOptions
     from cudf_polars.engine.persisted_result import PersistedQueryResult
     from cudf_polars.quent._context import QuentQueryWorkerState
@@ -990,7 +992,8 @@ class DaskEngine(StreamingEngine):
         executor_options: dict[str, object] | None = None,
         engine_options: Mapping[str, object] | None = None,
     ) -> None:
-        executor_options = resolve_kvikio_executor_options(executor_options or {})
+        executor_options = executor_options or {}
+        kvikio_settings = resolve_kvikio_executor_options(executor_options)
         engine_options = engine_options or {}
         self._allow_gpu_sharing = bool(engine_options.get("allow_gpu_sharing", False))
 
@@ -1006,14 +1009,9 @@ class DaskEngine(StreamingEngine):
             )
 
         check_reserved_keys(executor_options, engine_options)
-        hw_binding = cast(
-            "HardwareBindingPolicy",
-            engine_options.get("hardware_binding", HardwareBindingPolicy()),
-        )
+        hw_binding = engine_hardware_binding(engine_options)
 
-        mr_config = cast(
-            "MemoryResourceConfig | None", engine_options.get("memory_resource_config")
-        )
+        mr_config = engine_memory_resource_config(engine_options)
 
         self.rapidsmpf_options = resolve_rapidsmpf_options(rapidsmpf_options)
         rapidsmpf_options_as_bytes = self.rapidsmpf_options.serialize()
@@ -1099,23 +1097,14 @@ class DaskEngine(StreamingEngine):
                 root_ucxx_address_as_bytes,
                 nranks,
                 rapidsmpf_options_as_bytes,
-                num_py_executors=executor_options.get("num_py_executors", 8),
-                kvikio_nthreads=cast("int | None", executor_options["kvikio_nthreads"]),
-                kvikio_statistics=cast("bool", executor_options["kvikio_statistics"]),
-                kvikio_remote_io_backend=cast(
-                    "kvikio.RemoteIOBackend",
-                    executor_options["kvikio_remote_io_backend"],
-                ),
-                kvikio_task_size=cast("int", executor_options["kvikio_task_size"]),
-                kvikio_bounce_buffer_bytes=cast(
-                    "int", executor_options["kvikio_bounce_buffer_bytes"]
-                ),
-                kvikio_reactor_count=cast(
-                    "int", executor_options["kvikio_reactor_count"]
-                ),
-                kvikio_request_ceiling=cast(
-                    "int", executor_options["kvikio_request_ceiling"]
-                ),
+                num_py_executors=resolve_num_py_executors(executor_options),
+                kvikio_nthreads=kvikio_settings.nthreads,
+                kvikio_statistics=kvikio_settings.statistics,
+                kvikio_remote_io_backend=kvikio_settings.remote_io_backend,
+                kvikio_task_size=kvikio_settings.task_size,
+                kvikio_bounce_buffer_bytes=kvikio_settings.bounce_buffer_bytes,
+                kvikio_reactor_count=kvikio_settings.reactor_count,
+                kvikio_request_ceiling=kvikio_settings.request_ceiling,
             )
 
             dask_ctx = DaskContext(
@@ -1162,7 +1151,9 @@ class DaskEngine(StreamingEngine):
         existing_executor_options = self.config.get("executor_options", {})
         if not isinstance(existing_executor_options, dict):
             existing_executor_options = {}
-        existing_quent_context = existing_executor_options.get("quent_context")
+        existing_quent_context = parse_quent_context(
+            existing_executor_options.get("quent_context")
+        )
         super()._reset(
             rapidsmpf_options=rapidsmpf_options,
             executor_options=executor_options,
@@ -1173,7 +1164,7 @@ class DaskEngine(StreamingEngine):
             executor_options.setdefault(
                 "kvikio_nthreads", existing_executor_options["kvikio_nthreads"]
             )
-        executor_options = resolve_kvikio_executor_options(executor_options)
+        kvikio_settings = resolve_kvikio_executor_options(executor_options)
         engine_options = dict(engine_options or {})
         engine_options.setdefault("allow_gpu_sharing", self._allow_gpu_sharing)
         self._allow_gpu_sharing = bool(engine_options["allow_gpu_sharing"])
@@ -1190,30 +1181,20 @@ class DaskEngine(StreamingEngine):
             functools.partial(
                 _reset_worker,
                 uid=ctx.rapidsmpf_id,
-                kvikio_nthreads=cast("int | None", executor_options["kvikio_nthreads"]),
-                kvikio_statistics=cast("bool", executor_options["kvikio_statistics"]),
-                kvikio_remote_io_backend=cast(
-                    "kvikio.RemoteIOBackend",
-                    executor_options["kvikio_remote_io_backend"],
-                ),
-                kvikio_task_size=cast("int", executor_options["kvikio_task_size"]),
-                kvikio_bounce_buffer_bytes=cast(
-                    "int", executor_options["kvikio_bounce_buffer_bytes"]
-                ),
-                kvikio_reactor_count=cast(
-                    "int", executor_options["kvikio_reactor_count"]
-                ),
-                kvikio_request_ceiling=cast(
-                    "int", executor_options["kvikio_request_ceiling"]
-                ),
+                kvikio_nthreads=kvikio_settings.nthreads,
+                kvikio_statistics=kvikio_settings.statistics,
+                kvikio_remote_io_backend=kvikio_settings.remote_io_backend,
+                kvikio_task_size=kvikio_settings.task_size,
+                kvikio_bounce_buffer_bytes=kvikio_settings.bounce_buffer_bytes,
+                kvikio_reactor_count=kvikio_settings.reactor_count,
+                kvikio_request_ceiling=kvikio_settings.request_ceiling,
             ),
             rapidsmpf_options_as_bytes,
         )
 
         # Handle quent_context change.
-        new_quent_context: cudf_polars.quent.QuentConfig | None = cast(
-            "cudf_polars.quent.QuentConfig | None",
-            executor_options.get("quent_context", existing_quent_context),
+        new_quent_context = parse_quent_context(
+            executor_options.get("quent_context", existing_quent_context)
         )
         if new_quent_context != existing_quent_context:
             new_quent_context = self._set_quent(new_quent_context)

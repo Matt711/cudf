@@ -10,7 +10,7 @@ import os
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import ray
 import ray.exceptions
@@ -32,6 +32,8 @@ from cudf_polars.engine.core import (
     StreamingEngine,
     check_reserved_keys,
     drop_if_replicated,
+    engine_hardware_binding,
+    engine_memory_resource_config,
     evaluate_on_rank,
     make_kvikio_monitor,
     reset_kvikio_monitor,
@@ -57,7 +59,9 @@ from cudf_polars.utils.config import (
     MemoryResourceConfig,
     RayContext,
     configure_kvikio,
+    parse_quent_context,
     resolve_kvikio_executor_options,
+    resolve_num_py_executors,
     resolve_quent_context,
 )
 
@@ -785,6 +789,12 @@ def _shutdown_ray(
     run_cleanup_steps("Ray engine shutdown failed", *steps)
 
 
+def _as_bytes(value: object) -> bytes:
+    if isinstance(value, bytes):
+        return value
+    raise TypeError(f"Expected bytes, got {value!r}")  # pragma: no cover
+
+
 class RayEngine(StreamingEngine):
     """
     Multi-GPU Polars engine for Ray cluster execution.
@@ -881,7 +891,8 @@ class RayEngine(StreamingEngine):
         ray_init_options: dict[str, object] | None = None,
         num_ranks: int | None = None,
     ) -> None:
-        executor_options = resolve_kvikio_executor_options(executor_options or {})
+        executor_options = executor_options or {}
+        kvikio_settings = resolve_kvikio_executor_options(executor_options)
         engine_options = engine_options or {}
         self._allow_gpu_sharing = bool(engine_options.get("allow_gpu_sharing", False))
         ray_init_options = ray_init_options or {}
@@ -911,14 +922,9 @@ class RayEngine(StreamingEngine):
                 )
             hw_binding = HardwareBindingPolicy(enabled=False)
         else:
-            hw_binding = cast(
-                "HardwareBindingPolicy",
-                engine_options.get("hardware_binding", HardwareBindingPolicy()),
-            )
+            hw_binding = engine_hardware_binding(engine_options)
 
-        mr_config = cast(
-            "MemoryResourceConfig | None", engine_options.get("memory_resource_config")
-        )
+        mr_config = engine_memory_resource_config(engine_options)
 
         self.rapidsmpf_options = resolve_rapidsmpf_options(rapidsmpf_options)
         rapidsmpf_options_as_bytes = self.rapidsmpf_options.serialize()
@@ -963,44 +969,25 @@ class RayEngine(StreamingEngine):
                     RankActor.options(**actor_options).remote(  # type: ignore[attr-defined]
                         nranks=nranks,
                         rapidsmpf_options_as_bytes=rapidsmpf_options_as_bytes,
-                        num_py_executors=cast(
-                            "int",
-                            executor_options.get("num_py_executors", 8),
-                        ),
-                        kvikio_nthreads=cast(
-                            "int | None", executor_options["kvikio_nthreads"]
-                        ),
-                        kvikio_statistics=cast(
-                            "bool", executor_options["kvikio_statistics"]
-                        ),
-                        kvikio_remote_io_backend=cast(
-                            "kvikio.RemoteIOBackend",
-                            executor_options["kvikio_remote_io_backend"],
-                        ),
-                        kvikio_task_size=cast(
-                            "int", executor_options["kvikio_task_size"]
-                        ),
-                        kvikio_bounce_buffer_bytes=cast(
-                            "int", executor_options["kvikio_bounce_buffer_bytes"]
-                        ),
-                        kvikio_reactor_count=cast(
-                            "int", executor_options["kvikio_reactor_count"]
-                        ),
-                        kvikio_request_ceiling=cast(
-                            "int", executor_options["kvikio_request_ceiling"]
-                        ),
+                        num_py_executors=resolve_num_py_executors(executor_options),
+                        kvikio_nthreads=kvikio_settings.nthreads,
+                        kvikio_statistics=kvikio_settings.statistics,
+                        kvikio_remote_io_backend=kvikio_settings.remote_io_backend,
+                        kvikio_task_size=kvikio_settings.task_size,
+                        kvikio_bounce_buffer_bytes=kvikio_settings.bounce_buffer_bytes,
+                        kvikio_reactor_count=kvikio_settings.reactor_count,
+                        kvikio_request_ceiling=kvikio_settings.request_ceiling,
                         hardware_binding=hw_binding,
                         memory_resource_config=mr_config,
                         worker_id=worker_id,
                     )
                 )
 
-            root_ucxx_address_as_bytes = cast(
-                "bytes",
+            root_ucxx_address_as_bytes = _as_bytes(
                 ray.get(
                     rank_actors[0].setup_root.remote(),
                     timeout=RAY_CONTROL_PLANE_TIMEOUT_SECONDS,
-                ),
+                )
             )
             # Call setup_worker on all actors concurrently, including the root.
             # The root skips communicator creation and proceeds directly to the barrier.
@@ -1042,7 +1029,9 @@ class RayEngine(StreamingEngine):
         existing_executor_options = self.config.get("executor_options", {})
         if not isinstance(existing_executor_options, dict):
             existing_executor_options = {}
-        existing_quent_context = existing_executor_options.get("quent_context")
+        existing_quent_context = parse_quent_context(
+            existing_executor_options.get("quent_context")
+        )
         super()._reset(
             rapidsmpf_options=rapidsmpf_options,
             executor_options=executor_options,
@@ -1053,7 +1042,7 @@ class RayEngine(StreamingEngine):
             executor_options.setdefault(
                 "kvikio_nthreads", existing_executor_options["kvikio_nthreads"]
             )
-        executor_options = resolve_kvikio_executor_options(executor_options)
+        kvikio_settings = resolve_kvikio_executor_options(executor_options)
         engine_options = dict(engine_options or {})
         engine_options.setdefault("allow_gpu_sharing", self._allow_gpu_sharing)
         self._allow_gpu_sharing = bool(engine_options["allow_gpu_sharing"])
@@ -1067,26 +1056,13 @@ class RayEngine(StreamingEngine):
             [
                 rank.reset.remote(
                     rapidsmpf_options_as_bytes=rapidsmpf_options_as_bytes,
-                    kvikio_nthreads=cast(
-                        "int | None", executor_options["kvikio_nthreads"]
-                    ),
-                    kvikio_statistics=cast(
-                        "bool", executor_options["kvikio_statistics"]
-                    ),
-                    kvikio_remote_io_backend=cast(
-                        "kvikio.RemoteIOBackend",
-                        executor_options["kvikio_remote_io_backend"],
-                    ),
-                    kvikio_task_size=cast("int", executor_options["kvikio_task_size"]),
-                    kvikio_bounce_buffer_bytes=cast(
-                        "int", executor_options["kvikio_bounce_buffer_bytes"]
-                    ),
-                    kvikio_reactor_count=cast(
-                        "int", executor_options["kvikio_reactor_count"]
-                    ),
-                    kvikio_request_ceiling=cast(
-                        "int", executor_options["kvikio_request_ceiling"]
-                    ),
+                    kvikio_nthreads=kvikio_settings.nthreads,
+                    kvikio_statistics=kvikio_settings.statistics,
+                    kvikio_remote_io_backend=kvikio_settings.remote_io_backend,
+                    kvikio_task_size=kvikio_settings.task_size,
+                    kvikio_bounce_buffer_bytes=kvikio_settings.bounce_buffer_bytes,
+                    kvikio_reactor_count=kvikio_settings.reactor_count,
+                    kvikio_request_ceiling=kvikio_settings.request_ceiling,
                 )
                 for rank in self._rank_actors
             ],
@@ -1094,9 +1070,8 @@ class RayEngine(StreamingEngine):
         )
 
         # Handle quent_context change.
-        new_quent_context: cudf_polars.quent.QuentConfig | None = cast(
-            "cudf_polars.quent.QuentConfig | None",
-            executor_options.get("quent_context", existing_quent_context),
+        new_quent_context = parse_quent_context(
+            executor_options.get("quent_context", existing_quent_context)
         )
         if new_quent_context != existing_quent_context:
             new_quent_context = self._set_quent(new_quent_context)

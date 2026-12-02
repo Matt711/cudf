@@ -12,7 +12,7 @@ import socket
 import threading
 import uuid
 import weakref
-from typing import TYPE_CHECKING, ClassVar, Self, TypeVar, cast
+from typing import TYPE_CHECKING, ClassVar, Self, TypeVar
 
 import cuda.core
 import kvikio
@@ -36,6 +36,7 @@ from cudf_polars.dsl.utils.io import (
     attach_cached_parquet_metadata,
     prefetch_parquet_file_metadata_for_ir,
 )
+from cudf_polars.engine.hardware_binding import HardwareBindingPolicy
 from cudf_polars.quent._plan import build_quent_operator_map, emit_plan
 from cudf_polars.streaming.actor_graph.collectives import (
     ReserveOpIDs,
@@ -48,7 +49,12 @@ from cudf_polars.streaming.base import StatsCollector
 from cudf_polars.streaming.parallel import lower_ir_graph_with_node_map
 from cudf_polars.streaming.statistics import collect_statistics
 from cudf_polars.streaming.utils import _concat
-from cudf_polars.utils.config import RankLocalCPUComputeMode, get_total_device_memory
+from cudf_polars.utils.config import (
+    MemoryResourceConfig,
+    RankLocalCPUComputeMode,
+    get_total_device_memory,
+    parse_quent_context,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, MutableMapping
@@ -358,9 +364,7 @@ class StreamingEngine(pl.GPUEngine):
 
         check_no_live_default_singleton(self)
         self._nranks = nranks
-        quent_context = cast(
-            "QuentConfig | None", executor_options.get("quent_context")
-        )
+        quent_context = parse_quent_context(executor_options.get("quent_context"))
         self._quent_output_root: Path | None = (
             quent_context.run_root if quent_context is not None else None
         )
@@ -371,10 +375,11 @@ class StreamingEngine(pl.GPUEngine):
         # Gather `min_device_size` from the cluster
         cluster_infos: list[ClusterInfo] = self.gather_cluster_info()
         device_memories = [info.device_memory for info in cluster_infos]
+        known_device_memories = [dm for dm in device_memories if dm is not None]
         executor_options["min_device_size"] = (
             None
-            if any(dm is None for dm in device_memories)
-            else min(device_memories, default=None)  # type: ignore[type-var]  # (None entries excluded by prior check)
+            if len(known_device_memories) < len(device_memories)
+            else min(known_device_memories, default=None)
         )
 
         # allow_gpu_sharing is consumed here since polars' GPUEngine doesn't
@@ -790,6 +795,28 @@ def check_reserved_keys(
         raise TypeError(f"executor_options may not contain reserved keys: {bad}")
     if bad := _RESERVED_ENGINE_KEYS & engine_options.keys():
         raise TypeError(f"engine_options may not contain reserved keys: {bad}")
+
+
+def engine_hardware_binding(
+    engine_options: Mapping[str, object],
+) -> HardwareBindingPolicy:
+    """Return the ``hardware_binding`` engine option, defaulting to the default policy."""
+    value = engine_options.get("hardware_binding", HardwareBindingPolicy())
+    if isinstance(value, HardwareBindingPolicy):
+        return value
+    raise TypeError(f"hardware_binding must be a HardwareBindingPolicy, got {value!r}")
+
+
+def engine_memory_resource_config(
+    engine_options: Mapping[str, object],
+) -> MemoryResourceConfig | None:
+    """Return the ``memory_resource_config`` engine option, or ``None`` if unset."""
+    value = engine_options.get("memory_resource_config")
+    if value is None or isinstance(value, MemoryResourceConfig):
+        return value
+    raise TypeError(
+        f"memory_resource_config must be a MemoryResourceConfig, got {value!r}"
+    )
 
 
 def all_gather_host_data(
