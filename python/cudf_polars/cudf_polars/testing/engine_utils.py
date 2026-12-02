@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Literal, TypeVar
+from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast
 
 if TYPE_CHECKING:
     from contextlib import AbstractContextManager
@@ -96,7 +96,7 @@ def warns_on_spmd(  # pragma: no cover; rapidsmpf-only path
     from cudf_polars.engine.spmd import SPMDEngine
 
     if when and isinstance(engine, SPMDEngine):
-        return pytest.warns(*args, **kwargs)
+        return cast("AbstractContextManager[Any]", pytest.warns(*args, **kwargs))
     return contextlib.nullcontext()
 
 

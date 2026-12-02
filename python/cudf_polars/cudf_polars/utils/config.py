@@ -28,7 +28,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, TypeVar
+from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast
 
 import kvikio
 import kvikio.defaults
@@ -129,7 +129,7 @@ class MaxConcurrentIOTasks:
         except ValueError:
             value = json.loads(raw)
             MaxConcurrentIOTasks.from_config(value)
-            return value
+            return cast("dict[str, int]", value)
 
     @classmethod
     def from_config(
@@ -195,7 +195,7 @@ def get_total_device_memory() -> int | None:
 
     if maybe_handle is not None:
         try:
-            return pynvml.nvmlDeviceGetMemoryInfo(maybe_handle).total
+            return int(pynvml.nvmlDeviceGetMemoryInfo(maybe_handle).total)
         except pynvml.NVMLError_NotSupported:  # pragma: no cover
             # System doesn't have proper "GPU memory".
             return None
@@ -565,7 +565,7 @@ def resolve_quent_context(
 ) -> QuentConfig | None:
     """Resolve the Quent context, preserving an explicitly supplied value."""
     if "quent_context" in executor_options:
-        return executor_options["quent_context"]
+        return cast("QuentConfig | None", executor_options["quent_context"])
     value = os.environ.get("CUDF_POLARS__EXECUTOR__QUENT_CONTEXT")
     return None if value is None else _quent_context_converter(value)
 
@@ -935,7 +935,7 @@ class MemoryResourceConfig:
         ) -> rmm.mr.DeviceMemoryResource:
             module_name, class_name = qualname.rsplit(".", 1)
             module = importlib.import_module(module_name)
-            cls = getattr(module, class_name)
+            cls: type[rmm.mr.DeviceMemoryResource] = getattr(module, class_name)
             return cls(**options or {})
 
         def process_options(opts: dict[str, Any] | None) -> dict[str, Any]:

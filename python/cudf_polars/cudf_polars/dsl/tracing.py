@@ -55,6 +55,7 @@ def log_do_evaluate[IRType: ir.IR, **P](
     @functools.wraps(func)
     def wrapper(
         cls: type[IRType],
+        /,
         *args: P.args,
         **kwargs: P.kwargs,
     ) -> (

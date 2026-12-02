@@ -68,7 +68,7 @@ def _is_concurrent_managed_access_supported() -> bool:
         raise RuntimeError(
             f"Failed to check cudaDevAttrConcurrentManagedAccess with error {err}"
         )  # pragma: no cover
-    return supports_managed_access != 0
+    return bool(supports_managed_access != 0)
 
 
 @cache

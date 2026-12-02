@@ -115,7 +115,7 @@ class StringFunction(Expr):
                 function = None
             if function != "StringFunction":
                 raise ValueError("StringFunction required")
-            return getattr(cls, name)
+            return cls[name]
 
     _valid_ops: ClassVar[set[Name]] = {
         Name.ConcatHorizontal,

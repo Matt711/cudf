@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn, cast
 
 import polars as pl
 
@@ -34,7 +34,7 @@ def _freeze_for_hash(value: Any) -> Hashable:
         return tuple(sorted((k, _freeze_for_hash(v)) for k, v in value.items()))
     if isinstance(value, list):
         return tuple(_freeze_for_hash(v) for v in value)
-    return value
+    return cast("Hashable", value)
 
 
 class Literal(Expr):

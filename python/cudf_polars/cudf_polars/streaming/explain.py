@@ -38,7 +38,7 @@ from cudf_polars.streaming.parallel import lower_ir_graph, optimize_with_stats
 from cudf_polars.streaming.statistics import (
     collect_statistics,
 )
-from cudf_polars.utils.config import ConfigOptions, StreamingExecutor
+from cudf_polars.utils.config import ConfigOptions
 
 if TYPE_CHECKING:
     from collections.abc import MutableMapping
@@ -48,6 +48,7 @@ if TYPE_CHECKING:
     from cudf_polars.dsl.expressions.base import Expr
     from cudf_polars.dsl.ir import IR
     from cudf_polars.streaming.base import PartitionInfo, StatsCollector
+    from cudf_polars.utils.config import StreamingExecutor
 
 
 @dataclasses.dataclass

@@ -103,7 +103,7 @@ class RayPersistedBackend(PersistedBackend):
         actor_config_options = config_options.drop_unserializable()
         ir_ref = ray.put(ir)
         try:
-            return ray.get(
+            results: list[int] = ray.get(
                 [
                     actor.execute_persisted.remote(
                         self._uid, ir_ref, actor_config_options, query_id=query_id
@@ -118,6 +118,8 @@ class RayPersistedBackend(PersistedBackend):
             # its own failures, so no outer guard is needed here.
             self.drop_persisted(query_id)
             raise
+        else:
+            return results
 
     def drop_persisted(self, query_id: uuid.UUID) -> None:
         """Drop the query's partitions on every actor (see :class:`PersistedBackend`)."""

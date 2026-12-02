@@ -585,9 +585,11 @@ class RangeOverlapPolicy(_OverlapPolicy[RangeBufferedChunk]):
             return False
         assert current.overlap.host_values is not None
         complete = operator.gt if self.end_closed else operator.ge
-        return complete(
-            latest.overlap.host_values.last_owned,
-            current.overlap.host_values.last_needed,
+        return bool(
+            complete(
+                latest.overlap.host_values.last_owned,
+                current.overlap.host_values.last_needed,
+            )
         )
 
     async def overlap_bounds(

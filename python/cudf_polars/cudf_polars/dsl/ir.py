@@ -34,6 +34,7 @@ from typing import (
     Any,
     ClassVar,
     assert_never,
+    cast,
     overload,
 )
 
@@ -1705,7 +1706,7 @@ class CallbackSink(IR):
                 "Cannot deserialize a cloudpickled callback from a different "
                 "Python version"
             )
-        return pickle.loads(function[3:])
+        return cast("Callable[[polars.PyDataFrame], bool]", pickle.loads(function[3:]))
 
     @classmethod
     def do_evaluate(
@@ -2225,12 +2226,12 @@ class DataFrameScan(IR):
         if len(schema) == 0:
             return DataFrame([], stream=context.get_cuda_stream(), num_rows=height)
 
-        df = DataFrame.from_polars(df, stream=context.get_cuda_stream())
+        result = DataFrame.from_polars(df, stream=context.get_cuda_stream())
         assert all(
             c.obj.type() == dtype.plc_type
-            for c, dtype in zip(df.columns, schema.values(), strict=True)
+            for c, dtype in zip(result.columns, schema.values(), strict=True)
         )
-        return df
+        return result
 
 
 class Select(IR):
@@ -3640,13 +3641,26 @@ class Join(IR):
 
     @staticmethod
     @cache
-    def _joiners(
-        how: Literal["Inner", "Left", "Right", "Full", "Semi", "Anti"],
+    def _semi_joiner(
+        how: Literal["Semi", "Anti"],
+    ) -> Callable[..., plc.Column]:
+        """Return the libcudf join that produces the left gather map of a semi or anti join."""
+        if how == "Semi":
+            return plc.join.left_semi_join
+        elif how == "Anti":
+            return plc.join.left_anti_join
+        assert_never(how)
+
+    @staticmethod
+    @cache
+    def _pair_joiner(
+        how: Literal["Inner", "Left", "Right", "Full"],
     ) -> tuple[
-        Callable[..., Any],
+        Callable[..., tuple[plc.Column, plc.Column]],
         plc.copying.OutOfBoundsPolicy,
-        plc.copying.OutOfBoundsPolicy | None,
+        plc.copying.OutOfBoundsPolicy,
     ]:
+        """Return the libcudf join and the gather policies for a join that keeps columns of both sides."""
         if how == "Inner":
             return (
                 plc.join.inner_join,
@@ -3664,18 +3678,6 @@ class Join(IR):
                 plc.join.full_join,
                 plc.copying.OutOfBoundsPolicy.NULLIFY,
                 plc.copying.OutOfBoundsPolicy.NULLIFY,
-            )
-        elif how == "Semi":
-            return (
-                plc.join.left_semi_join,
-                plc.copying.OutOfBoundsPolicy.DONT_CHECK,
-                None,
-            )
-        elif how == "Anti":
-            return (
-                plc.join.left_anti_join,
-                plc.copying.OutOfBoundsPolicy.DONT_CHECK,
-                None,
             )
         assert_never(how)
 
@@ -3933,17 +3935,21 @@ class Join(IR):
                     if nulls_equal
                     else plc.types.NullEquality.UNEQUAL
                 )
-                join_fn, left_policy, right_policy = cls._joiners(how)
-                if right_policy is None:
-                    # Semi join
-                    lg = join_fn(left_on.table, right_on.table, null_equality, stream)
+                if how == "Semi" or how == "Anti":
+                    lg = cls._semi_joiner(how)(
+                        left_on.table, right_on.table, null_equality, stream
+                    )
                     table = plc.copying.gather(
-                        left.table, lg, left_policy, stream=stream
+                        left.table,
+                        lg,
+                        plc.copying.OutOfBoundsPolicy.DONT_CHECK,
+                        stream=stream,
                     )
                     return DataFrame.from_table(
                         table, left.column_names, left.dtypes, stream=stream
                     ).slice(zlice)
                 else:
+                    join_fn, left_policy, right_policy = cls._pair_joiner(how)
                     if how == "Right":
                         # Right join is a left join with the tables swapped
                         left, right = right, left

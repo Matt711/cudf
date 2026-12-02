@@ -101,6 +101,7 @@ if TYPE_CHECKING:
     from cudf_polars.engine.options import StreamingOptions
     from cudf_polars.quent import QuentConfig
     from cudf_polars.quent._export import BrowserBundleInfo
+    from cudf_polars.streaming.explain import PartitionPlanRow
 
 POLARS_VALIDATION_OPTIONS: dict[str, Any] = {
     "check_row_order": True,
@@ -369,7 +370,9 @@ class QueryRunResult:
     query_records: list[SuccessRecord | FailedRecord]
     iteration_failures: list[tuple[int, int]]
     validation_failed: bool
-    partition_plan_rows: list = dataclasses.field(default_factory=list)
+    partition_plan_rows: list[PartitionPlanRow] = dataclasses.field(
+        default_factory=list
+    )
 
 
 @dataclasses.dataclass
@@ -535,7 +538,7 @@ def get_data(path: str | Path, table_name: str, suffix: str = "") -> pl.LazyFram
 def _infer_scale_factor(name: str, path: str | Path, suffix: str) -> int | float:
     if "pdsh" in name:
         supplier = get_data(path, "supplier", suffix)
-        num_rows = supplier.select(pl.len()).collect().item(0, 0)
+        num_rows: int = supplier.select(pl.len()).collect().item(0, 0)
         return num_rows / 10_000
 
     elif "pdsds" in name:
@@ -1434,7 +1437,7 @@ def _run_query_loop(
     records: defaultdict[int, list[SuccessRecord | FailedRecord]] = defaultdict(list)
     validation_failures: list[int] = []
     query_failures: list[tuple[int, int]] = []
-    all_partition_plan_rows: list = []
+    all_partition_plan_rows: list[PartitionPlanRow] = []
 
     # lukewarm: drop once before query 1 so the run starts from a known cold
     # state, then let the cache warm naturally across queries and iterations.

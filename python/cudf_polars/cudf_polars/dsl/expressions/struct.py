@@ -55,7 +55,7 @@ class StructFunction(Expr):
                 function = None
             if function != "StructFunction":
                 raise ValueError("StructFunction required")
-            return getattr(cls, name)
+            return cls[name]
 
     __slots__ = ("name", "options")
     _non_child = ("dtype", "name", "options")
