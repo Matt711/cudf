@@ -69,7 +69,7 @@ class SortBy(Expr):
     def __init__(
         self,
         dtype: DataType,
-        options: tuple[bool, tuple[bool], tuple[bool]],
+        options: tuple[bool, tuple[bool, ...], tuple[bool, ...]],
         column: Expr,
         *by: Expr,
     ) -> None:

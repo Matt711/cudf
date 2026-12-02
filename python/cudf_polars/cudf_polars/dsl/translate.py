@@ -35,7 +35,7 @@ from cudf_polars.dsl.utils.naming import unique_names
 from cudf_polars.dsl.utils.per_path import PerPathValues
 from cudf_polars.dsl.utils.replace import replace
 from cudf_polars.dsl.utils.rolling import rewrite_rolling
-from cudf_polars.typing import Schema
+from cudf_polars.typing import Duration, Schema
 from cudf_polars.utils import config, sorting
 from cudf_polars.utils.uri import strip_file_uri
 
@@ -947,6 +947,7 @@ def _translate_cross_and_filter(
     if zlice is not None:  # pragma: no cover
         # polars does not push a slice into this join
         raise NotImplementedError("Slice in a nested loop join")
+    assert node.predicate is not None
     mask = translate_predicate(
         translator,
         n=node.predicate.node,
@@ -994,6 +995,7 @@ def _translate_fused_predicate(
         zlice is not None
     ):  # pragma: no cover; polars does not push a slice into this join
         raise NotImplementedError("Slice in a join with a fused predicate")
+    assert node.predicate is not None
     mask = translate_predicate(
         translator,
         n=node.predicate.node,
@@ -1056,7 +1058,7 @@ def _(
     with set_node(translator.visitor, node.input):
         inp = translator.translate_ir(n=None)
         exprs = [
-            translate_named_expr(translator, n=e, schema=inp.schema) for e in node.expr
+            translate_named_expr(translator, n=e, schema=inp.schema) for e in node.exprs
         ]
     return ir.Reduce(schema, exprs, inp)
 
@@ -1173,10 +1175,10 @@ def _(
 def _(
     node: plrs._ir_nodes.MergeSorted, translator: Translator, schema: Schema
 ) -> ir.IR:
-    key = node.key
-    if len(key) != 1:
+    keys = node.key
+    if len(keys) != 1:
         raise NotImplementedError("Merging on multiple keys is not supported")
-    key = key[0]
+    key = keys[0]
     inp_left = translator.translate_ir(n=node.input_left)
     inp_right = translator.translate_ir(n=node.input_right)
     if _contains_dtype(inp_left.schema[key].polars_type, (pl.Categorical, pl.Enum)):
@@ -1811,8 +1813,8 @@ def _(
             return expr.RollingWindow(
                 named_agg.value.dtype,
                 orderby_dtype,
-                node.options.offset,
-                node.options.period,
+                Duration(node.options.offset),
+                Duration(node.options.period),
                 closed_window,
                 orderby,
                 named_agg.value,
@@ -1821,8 +1823,8 @@ def _(
             expr.Col(agg.value.dtype, agg.name): expr.RollingWindow(
                 agg.value.dtype,
                 orderby_dtype,
-                node.options.offset,
-                node.options.period,
+                Duration(node.options.offset),
+                Duration(node.options.period),
                 closed_window,
                 orderby,
                 agg.value,
@@ -1856,7 +1858,7 @@ def _(
 
         order_by_expr = (
             translator.translate_expr(n=node.order_by, schema=schema)
-            if has_order_by
+            if node.order_by is not None
             else None
         )
 
@@ -1924,7 +1926,14 @@ def _translate_rolling(
     # pl.col("a").rolling(...)
     with set_expr_context(translator, ExecutionContext.ROLLING):
         agg_expr = translator.translate_expr(n=node.function, schema=schema)
-    orderby = translator.visitor.view_expression(node.index_column).name
+    index_column = translator.visitor.view_expression(node.index_column)
+    if not isinstance(
+        index_column, (plrs._expr_nodes.Column, plrs._expr_nodes.Alias)
+    ):  # pragma: no cover; polars only plans rolling over a column
+        raise NotImplementedError(
+            f"rolling index column {type(index_column).__name__} is not supported"
+        )
+    orderby = index_column.name
     orderby_dtype = schema[orderby].plc_type
     if plc.traits.is_integral(orderby_dtype):
         orderby_dtype = plc.DataType(plc.TypeId.INT64)
