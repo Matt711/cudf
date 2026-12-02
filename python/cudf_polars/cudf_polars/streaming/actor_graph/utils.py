@@ -1007,40 +1007,75 @@ class ChunkSampler:
             chunks.insert(Message(msg.sequence_number, chunk))
         return chunks
 
+    async def sample_and_store(self) -> tuple[bool, int, int, ChunkStore]:
+        """
+        Sample a prefix from the input channel straight into a ChunkStore.
+
+        Returns
+        -------
+        bool
+            Whether sampling exhausted the input.
+        int
+            Number of bytes in the sampled chunks.
+        int
+            Number of rows in the sampled chunks.
+        ChunkStore
+            The sampled chunks.
+        """
+        chunks = ChunkStore(self.context)
+        sampled_bytes = 0
+        sampled_rows = 0
+        exhausted = False
+        while sampled_bytes < self.max_bytes:
+            msg = await self.ch_in.recv(self.context)
+            if msg is None:
+                exhausted = True
+                break
+            chunk = TableChunk.from_message(msg, br=self.context.br())
+            sampled_bytes += chunk.data_alloc_size()
+            sampled_rows += chunk.shape[0]
+            chunks.insert(Message(msg.sequence_number, chunk))
+        return exhausted, sampled_bytes, sampled_rows, chunks
+
     async def sample(self) -> TableSizeStats:
         """Sample the configured channel and return extrapolated statistics."""
-        ch_sampled: Channel[TableChunk] = self.context.create_channel()
-        temporary_channels: list[Channel[Any]] = [ch_sampled]
-        tasks: list[Coroutine[Any, Any, Any]]
+        cardinality: CardinalityEstimate | None = None
         if self.cardinality_estimator is None:
-            tasks = [self.sample_channel(ch_sampled), self.store_sample(ch_sampled)]
+            # Nothing else consumes the sample, so store it directly instead of
+            # passing it through a channel to another task.
+            (
+                is_complete,
+                sample_bytes,
+                sample_rows,
+                chunks,
+            ) = await self.sample_and_store()
         else:
+            ch_sampled: Channel[TableChunk] = self.context.create_channel()
             ch_cardinality_input: Channel[TableChunk] = self.context.create_channel()
             ch_cardinality: Channel[CardinalityEstimate] = self.context.create_channel()
-            temporary_channels.extend((ch_cardinality_input, ch_cardinality))
             # The sampled output must be consumed concurrently with estimation:
             # backpressure there can prevent the cardinality result from being
             # produced.
-            tasks = [
-                self.sample_channel(ch_cardinality_input),
-                self.cardinality_estimator.estimate(
-                    self.context,
-                    ch_cardinality_input,
-                    ch_cardinality,
-                    ch_sampled,
-                    self.cardinality_columns,
-                ),
-                self.store_sample(ch_sampled),
-                ch_cardinality.recv(self.context),
-            ]
-
-        async with shutdown_channels_on_error(self.context, *temporary_channels):
-            results = await gather_in_task_group(*tasks)
-        if self.cardinality_estimator is None:
-            (is_complete, sample_bytes, sample_rows), chunks = results
-            cardinality = None
-        else:
-            (is_complete, sample_bytes, sample_rows), _, chunks, msg = results
+            async with shutdown_channels_on_error(
+                self.context, ch_sampled, ch_cardinality_input, ch_cardinality
+            ):
+                (
+                    (is_complete, sample_bytes, sample_rows),
+                    _,
+                    chunks,
+                    msg,
+                ) = await gather_in_task_group(
+                    self.sample_channel(ch_cardinality_input),
+                    self.cardinality_estimator.estimate(
+                        self.context,
+                        ch_cardinality_input,
+                        ch_cardinality,
+                        ch_sampled,
+                        self.cardinality_columns,
+                    ),
+                    self.store_sample(ch_sampled),
+                    ch_cardinality.recv(self.context),
+                )
             if msg is None:
                 raise RuntimeError("Cardinality estimator did not produce an estimate")
             cardinality = CardinalityEstimate.from_message(msg)
