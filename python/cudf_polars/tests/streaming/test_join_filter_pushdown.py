@@ -60,7 +60,7 @@ from cudf_polars.streaming.plan_metadata import PlanMetadata
 from cudf_polars.streaming.repartition import Repartition
 from cudf_polars.streaming.statistics import collect_statistics
 from cudf_polars.testing.asserts import assert_gpu_result_equal
-from cudf_polars.utils.config import ConfigOptions
+from tests.streaming.conftest import streaming_config
 
 if TYPE_CHECKING:
     import concurrent.futures
@@ -68,6 +68,7 @@ if TYPE_CHECKING:
 
     from cudf_polars.dsl.ir import IR
     from cudf_polars.engine.spmd import SPMDEngine
+    from cudf_polars.utils.config import ConfigOptions
 
 
 @pytest.fixture
@@ -93,7 +94,7 @@ def make_config(
     }
     if not dynamic_planning:
         executor_options["dynamic_planning"] = None
-    return ConfigOptions.from_polars_engine(
+    return streaming_config(
         pl.GPUEngine(
             executor="streaming",
             executor_options=executor_options,
@@ -224,7 +225,7 @@ def test_adjacent_filter_hint_is_recorded_on_lowered_join(
     engine: SPMDEngine,
 ) -> None:
     root = translate_query(simple_query, engine)
-    config = ConfigOptions.from_polars_engine(engine)
+    config = streaming_config(engine)
 
     lowering = lower_ir_graph(root, config, StatsCollector())
 
@@ -253,7 +254,7 @@ def test_partition_wise_join_discards_prefilters_before_lowering_domains(
 ) -> None:
     """Partition-wise joins must not retain optional prefilter inputs."""
     root = translate_query(simple_query, engine)
-    config = ConfigOptions.from_polars_engine(engine)
+    config = streaming_config(engine)
     optimized = optimize_with_stats(root, config, StatsCollector())
     assert isinstance(optimized, Join)
 
@@ -327,7 +328,7 @@ def test_nullable_join_keys_preserve_results(
     query = domain.join(target, on="key", nulls_equal=nulls_equal)
 
     ir = Translator(query._ldf.visit(), engine).translate_ir()
-    config = ConfigOptions.from_polars_engine(engine)
+    config = streaming_config(engine)
     optimized = optimize_join_filter_pushdown(
         ir,
         collect_statistics(ir, config, parquet_stats_executor),
@@ -359,7 +360,7 @@ def test_prefilter_does_not_move_below_distinct_on_non_subset_column(
     query = target.join(domain, on="key")
 
     ir = Translator(query._ldf.visit(), engine).translate_ir()
-    config = ConfigOptions.from_polars_engine(engine)
+    config = streaming_config(engine)
     optimized = optimize_join_filter_pushdown(
         ir,
         collect_statistics(ir, config, parquet_stats_executor),
@@ -389,7 +390,7 @@ def test_no_simple_filter_pushdown_when_domain_is_not_selective(
     optimized = optimize_join_filter_pushdown(
         root,
         stats,
-        ConfigOptions.from_polars_engine(engine),
+        streaming_config(engine),
     )
 
     assert decision == Decision(reason="no_profitable_domain")
@@ -444,7 +445,7 @@ def test_composite_filter_pushdown_constrains_domain_first(
         )
     )
     root = remove_cache_nodes(Translator(query._ldf.visit(), engine).translate_ir())
-    config = ConfigOptions.from_polars_engine(engine)
+    config = streaming_config(engine)
     stats = StatsCollector()
 
     assert isinstance(root, Join)
@@ -508,7 +509,7 @@ def test_prefilter_uses_cheaper_source_domain_and_skips_expensive_domain(
     optimized = optimize_join_filter_pushdown(
         root,
         StatsCollector(),
-        ConfigOptions.from_polars_engine(engine),
+        streaming_config(engine),
     )
 
     part_ir = dataframe_scan(root, "p_partkey")
@@ -565,7 +566,7 @@ def test_source_only_domain_does_not_stack_on_prefiltered_source(
     optimized = optimize_join_filter_pushdown(
         root,
         StatsCollector(),
-        ConfigOptions.from_polars_engine(engine),
+        streaming_config(engine),
     )
 
     lineitem_ir = dataframe_scan(root, "l_partkey")
@@ -619,7 +620,7 @@ def test_derived_selectivity_propagates_through_rewritten_children(
     optimized = optimize_join_filter_pushdown(
         root,
         StatsCollector(),
-        ConfigOptions.from_polars_engine(engine),
+        streaming_config(engine),
         plan_metadata=plan_metadata,
     )
 
@@ -677,7 +678,7 @@ def test_rewritten_domain_filters_other_side_instead_of_stacking(
     optimized = optimize_join_filter_pushdown(
         root,
         StatsCollector(),
-        ConfigOptions.from_polars_engine(engine),
+        streaming_config(engine),
     )
 
     lineitem_ir = dataframe_scan(root, "l_orderkey")
@@ -736,7 +737,7 @@ def test_target_source_follows_join_key_through_rename(
     optimized = optimize_join_filter_pushdown(
         root,
         StatsCollector(),
-        ConfigOptions.from_polars_engine(engine),
+        streaming_config(engine),
     )
 
     hints = find_hints(optimized)
@@ -785,7 +786,7 @@ def test_domain_source_follows_join_key_through_rename(
     optimized = optimize_join_filter_pushdown(
         root,
         StatsCollector(),
-        ConfigOptions.from_polars_engine(engine),
+        streaming_config(engine),
     )
 
     hint = next(hint for hint in find_hints(optimized) if hint.children[0] is target_ir)
@@ -933,7 +934,7 @@ def test_target_prefilter_does_not_move_below_slice(engine: SPMDEngine) -> None:
     optimized = optimize_join_filter_pushdown(
         root,
         stats,
-        ConfigOptions.from_polars_engine(engine),
+        streaming_config(engine),
     )
 
     hints = find_hints(optimized)
@@ -1010,7 +1011,7 @@ def test_target_replacement_does_not_rewrite_shared_domain_side(
     optimized = optimize_join_filter_pushdown(
         root,
         StatsCollector(),
-        ConfigOptions.from_polars_engine(engine),
+        streaming_config(engine),
     )
 
     assert isinstance(optimized, Join)
@@ -1060,7 +1061,7 @@ def test_target_prefilter_rewrites_only_selected_self_join_edge(
 
     optimized = optimize_with_stats(
         translated,
-        ConfigOptions.from_polars_engine(engine),
+        streaming_config(engine),
         StatsCollector(),
     )
 
@@ -1115,7 +1116,7 @@ def test_internal_prefilter_rewrites_shared_subplan_once(
 
     optimized = optimize_with_stats(
         translated,
-        ConfigOptions.from_polars_engine(engine),
+        streaming_config(engine),
         StatsCollector(),
     )
 
@@ -1158,7 +1159,7 @@ def test_no_filter_pushdown_for_unsupported_joins(
     optimized = optimize_join_filter_pushdown(
         root,
         StatsCollector(),
-        ConfigOptions.from_polars_engine(engine),
+        streaming_config(engine),
     )
 
     assert optimized is root

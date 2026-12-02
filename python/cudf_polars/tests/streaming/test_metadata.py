@@ -57,7 +57,7 @@ from cudf_polars.streaming.actor_graph.utils import (
 from cudf_polars.streaming.base import StatsCollector
 from cudf_polars.streaming.over import Over
 from cudf_polars.streaming.parallel import lower_ir_graph
-from cudf_polars.utils.config import ConfigOptions
+from tests.streaming.conftest import streaming_config
 
 
 @pytest.fixture(scope="module")
@@ -165,7 +165,7 @@ def test_rapidsmpf_join_metadata(
     # ``metadata.duplicated is False`` assertions below, and reconsider
     # whether this test can widen to ``streaming_engine_factory``.
     engine = spmd_engine_factory(options)
-    config_options = ConfigOptions.from_polars_engine(engine)
+    config_options = streaming_config(engine)
     broadcast_join_limit = (
         config_options.executor.broadcast_limit
         // config_options.executor.target_partition_size
@@ -559,7 +559,7 @@ def test_decomposed_select_preserves_row_ordering_metadata(
     ir = Translator(q._ldf.visit(), engine).translate_ir()
     lowered = lower_ir_graph(
         ir,
-        ConfigOptions.from_polars_engine(engine),
+        streaming_config(engine),
         StatsCollector(),
     ).lowered
     hconcats = [node for node in traversal([lowered]) if isinstance(node, HConcat)]
@@ -567,7 +567,7 @@ def test_decomposed_select_preserves_row_ordering_metadata(
     assert all(node.streaming_safe for node in hconcats)
 
     metadata_collector = evaluate_logical_plan(
-        ir, ConfigOptions.from_polars_engine(engine), collect_metadata=True
+        ir, streaming_config(engine), collect_metadata=True
     )[1]
 
     assert metadata_collector is not None
@@ -801,7 +801,7 @@ def test_sort_preserves_global_row_order(spmd_engine_factory) -> None:
     )
 
     result, metadata_collector = evaluate_logical_plan(
-        sort_ir, ConfigOptions.from_polars_engine(engine), collect_metadata=True
+        sort_ir, streaming_config(engine), collect_metadata=True
     )
 
     assert result["k"].to_list() == [1, 1, 2]
@@ -860,7 +860,7 @@ def test_set_sorted_dataframe_extracts_ordering_boundaries(spmd_engine_factory):
     )
 
     result, metadata_collector = evaluate_logical_plan(
-        ir, ConfigOptions.from_polars_engine(engine), collect_metadata=True
+        ir, streaming_config(engine), collect_metadata=True
     )
 
     assert result["k"].to_list() == [1, 2, 3]
@@ -1331,7 +1331,7 @@ def test_sort_output_metadata(
             raise_on_fail=True,
         )
     )
-    config_options = ConfigOptions.from_polars_engine(engine)
+    config_options = streaming_config(engine)
     df = pl.LazyFrame({"x": [0, 0, 0, 1, 1, 1], "y": [2, 1, 0, 2, 1, 0]})
     if presorted_prefix:
         df = df.set_sorted("x")
@@ -1376,7 +1376,7 @@ def test_sort_replaces_row_ordering_metadata(
     ir = Translator(q._ldf.visit(), engine).translate_ir()
 
     metadata_collector = evaluate_logical_plan(
-        ir, ConfigOptions.from_polars_engine(engine), collect_metadata=True
+        ir, streaming_config(engine), collect_metadata=True
     )[1]
 
     assert metadata_collector is not None

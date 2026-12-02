@@ -26,7 +26,7 @@ from cudf_polars.testing.asserts import (
     assert_gpu_result_equal,
 )
 from cudf_polars.testing.engine_utils import warns_on_spmd
-from cudf_polars.utils.config import ConfigOptions
+from tests.streaming.conftest import streaming_config
 
 
 @pytest.fixture
@@ -190,7 +190,7 @@ def test_select_fused_reductions_keep_unaligned_hconcat_unsafe(
     ir = Translator(query._ldf.visit(), engine).translate_ir()
     lowering = lower_ir_graph(
         ir,
-        ConfigOptions.from_polars_engine(engine),
+        streaming_config(engine),
         StatsCollector(),
     )
     hconcats = [
@@ -201,7 +201,7 @@ def test_select_fused_reductions_keep_unaligned_hconcat_unsafe(
     assert not any(node.streaming_safe for node in hconcats)
 
     metadata_collector = evaluate_logical_plan(
-        ir, ConfigOptions.from_polars_engine(engine), collect_metadata=True
+        ir, streaming_config(engine), collect_metadata=True
     )[1]
     assert metadata_collector is not None
     assert len(metadata_collector) == 1

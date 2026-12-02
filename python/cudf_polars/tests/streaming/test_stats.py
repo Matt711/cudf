@@ -35,7 +35,7 @@ from cudf_polars.streaming.io import (
 from cudf_polars.streaming.statistics import collect_statistics
 from cudf_polars.testing.asserts import assert_gpu_result_equal
 from cudf_polars.testing.io import make_lazy_frame, make_partitioned_source
-from cudf_polars.utils.config import ConfigOptions
+from tests.streaming.conftest import streaming_config
 
 if TYPE_CHECKING:
     import concurrent.futures
@@ -95,7 +95,7 @@ def test_base_stats_dataframescan(
     q = pl.LazyFrame(df)
     ir = Translator(q._ldf.visit(), stats_engine).translate_ir()
     stats = collect_statistics(
-        ir, ConfigOptions.from_polars_engine(stats_engine), parquet_stats_executor
+        ir, streaming_config(stats_engine), parquet_stats_executor
     )
 
     source = stats.scan_stats[ir]
@@ -138,9 +138,7 @@ def test_base_stats_parquet(
         },
     )
     ir = Translator(q._ldf.visit(), engine).translate_ir()
-    stats = collect_statistics(
-        ir, ConfigOptions.from_polars_engine(engine), parquet_stats_executor
-    )
+    stats = collect_statistics(ir, streaming_config(engine), parquet_stats_executor)
     source = stats.scan_stats[ir]
 
     if max_footer_samples:
@@ -239,7 +237,7 @@ def test_dataframescan_stats_pickle(
     q = pl.LazyFrame(df)
     ir = Translator(q._ldf.visit(), stats_engine).translate_ir()
     stats = collect_statistics(
-        ir, ConfigOptions.from_polars_engine(stats_engine), parquet_stats_executor
+        ir, streaming_config(stats_engine), parquet_stats_executor
     )
 
     # Pickle and unpickle the stats collector
@@ -436,7 +434,7 @@ def test_serialize_stats_roundtrip_dataframescan(
     df = pl.DataFrame({"x": range(200), "y": [1, 2] * 100})
     q = pl.LazyFrame(df)
     ir = Translator(q._ldf.visit(), stats_engine).translate_ir()
-    config = ConfigOptions.from_polars_engine(stats_engine)
+    config = streaming_config(stats_engine)
     stats = collect_statistics(ir, config, parquet_stats_executor)
 
     serialized = stats.serialize(ir)
@@ -466,7 +464,7 @@ def test_serialize_stats_roundtrip_parquet(
     )
     q = pl.scan_parquet(tmp_path)
     ir = Translator(q._ldf.visit(), engine).translate_ir()
-    config = ConfigOptions.from_polars_engine(engine)
+    config = streaming_config(engine)
     stats = collect_statistics(ir, config, parquet_stats_executor)
 
     serialized = stats.serialize(ir)

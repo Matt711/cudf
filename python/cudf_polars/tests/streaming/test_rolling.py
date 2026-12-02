@@ -30,7 +30,7 @@ from cudf_polars.testing.asserts import (
 )
 from cudf_polars.testing.engine_utils import warns_on_spmd
 from cudf_polars.testing.io import make_partitioned_source
-from cudf_polars.utils.config import ConfigOptions
+from tests.streaming.conftest import streaming_config
 
 
 @pytest.fixture
@@ -120,7 +120,7 @@ def test_rolling_preserves_index_ordering_metadata(spmd_engine_factory) -> None:
     )
     ir = Translator(q._ldf.visit(), engine).translate_ir()
     metadata_collector = evaluate_logical_plan(
-        ir, ConfigOptions.from_polars_engine(engine), collect_metadata=True
+        ir, streaming_config(engine), collect_metadata=True
     )[1]
     assert metadata_collector is not None
     assert len(metadata_collector) == 1
@@ -157,7 +157,7 @@ def test_fixed_size_rolling_with_ordered_passthrough_metadata(
     )
     ir = Translator(q._ldf.visit(), engine).translate_ir()
     metadata_collector = evaluate_logical_plan(
-        ir, ConfigOptions.from_polars_engine(engine), collect_metadata=True
+        ir, streaming_config(engine), collect_metadata=True
     )[1]
     assert metadata_collector is not None
     assert len(metadata_collector) == 1

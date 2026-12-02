@@ -98,7 +98,7 @@ try:
     )
     from cudf_polars.streaming.explain import explain_query
     from cudf_polars.streaming.parallel import evaluate_streaming
-    from cudf_polars.utils.config import ConfigOptions
+    from cudf_polars.utils.config import ConfigOptions, is_streaming_config
 
     CUDF_POLARS_AVAILABLE = True
 except ImportError:
@@ -1158,6 +1158,7 @@ def execute_query(
                     result = ir.evaluate(cache={}, context=context).to_polars()
                     t1 = time.monotonic()
                 elif run_config.frontend in _STREAMING_FRONTENDS:
+                    assert is_streaming_config(translator.config_options)
                     t0 = time.monotonic()
                     result = evaluate_streaming(
                         ir,

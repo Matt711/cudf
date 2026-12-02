@@ -31,7 +31,8 @@ def rewrite_rolling(
     schema: Schema,
     keys: Sequence[expr.NamedExpr],
     aggs: Sequence[expr.NamedExpr],
-    config_options: config.ConfigOptions[config.StreamingExecutor],
+    config_options: config.ConfigOptions[config.StreamingExecutor]
+    | config.ConfigOptions[config.InMemoryExecutor],
     inp: ir.IR,
 ) -> ir.IR:
     """

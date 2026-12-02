@@ -16,7 +16,7 @@ from cudf_polars.engine.options import StreamingOptions
 from cudf_polars.streaming.parallel import lower_ir_graph
 from cudf_polars.streaming.statistics import collect_statistics
 from cudf_polars.testing.asserts import assert_gpu_result_equal
-from cudf_polars.utils.config import ConfigOptions
+from tests.streaming.conftest import streaming_config
 
 if TYPE_CHECKING:
     import concurrent.futures
@@ -58,7 +58,7 @@ def test_parallel_dataframescan(
         executor_options={"max_rows_per_partition": max_rows_per_partition},
     )
     qir = Translator(df._ldf.visit(), _engine).translate_ir()
-    config_options = ConfigOptions.from_polars_engine(_engine)
+    config_options = streaming_config(_engine)
     lowering = lower_ir_graph(
         qir,
         config_options,
@@ -119,7 +119,7 @@ def test_join_in_memory_lazy_stable_id_pickle(
     )
     right = pl.LazyFrame({"k": [2, 3, 4], "y": [1, 2, 3]}).collect(engine=engine).lazy()
     qir = Translator(left.join(right, on="k")._ldf.visit(), engine).translate_ir()
-    config_options = ConfigOptions.from_polars_engine(engine)
+    config_options = streaming_config(engine)
     lowering = lower_ir_graph(
         qir,
         config_options,
@@ -142,7 +142,7 @@ def test_dataframescan_pickle(
         executor_options={"max_rows_per_partition": 1_000},
     )
     qir = Translator(df._ldf.visit(), _engine).translate_ir()
-    config_options = ConfigOptions.from_polars_engine(_engine)
+    config_options = streaming_config(_engine)
     lowering = lower_ir_graph(
         qir,
         config_options,

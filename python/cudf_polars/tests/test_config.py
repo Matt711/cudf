@@ -318,11 +318,13 @@ def test_validate_fallback_mode() -> None:
 def test_validate_rank_local_cpu_compute(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("CUDF_POLARS__EXECUTOR__RANK_LOCAL_CPU_COMPUTE", raising=False)
     config = ConfigOptions.from_polars_engine(pl.GPUEngine(executor="streaming"))
+    assert isinstance(config.executor, StreamingExecutor)
     assert config.executor.rank_local_cpu_compute == RankLocalCPUComputeMode.NEVER
 
     with monkeypatch.context() as m:
         m.setenv("CUDF_POLARS__EXECUTOR__RANK_LOCAL_CPU_COMPUTE", "always")
         config = ConfigOptions.from_polars_engine(pl.GPUEngine(executor="streaming"))
+        assert isinstance(config.executor, StreamingExecutor)
         assert config.executor.rank_local_cpu_compute == RankLocalCPUComputeMode.ALWAYS
 
     config = ConfigOptions.from_polars_engine(
@@ -331,6 +333,7 @@ def test_validate_rank_local_cpu_compute(monkeypatch: pytest.MonkeyPatch) -> Non
             executor_options={"rank_local_cpu_compute": "always"},
         )
     )
+    assert isinstance(config.executor, StreamingExecutor)
     assert config.executor.rank_local_cpu_compute == RankLocalCPUComputeMode.ALWAYS
 
     config = ConfigOptions.from_polars_engine(
@@ -339,6 +342,7 @@ def test_validate_rank_local_cpu_compute(monkeypatch: pytest.MonkeyPatch) -> Non
             executor_options={"rank_local_cpu_compute": "on_oom"},
         )
     )
+    assert isinstance(config.executor, StreamingExecutor)
     assert config.executor.rank_local_cpu_compute == RankLocalCPUComputeMode.ON_OOM
 
     with pytest.raises(
@@ -550,6 +554,7 @@ def test_max_concurrent_io_tasks_local_remote_env(
             '{"local": 2, "remote": 7}',
         )
         config = ConfigOptions.from_polars_engine(pl.GPUEngine(executor="streaming"))
+        assert isinstance(config.executor, StreamingExecutor)
         assert config.executor.max_concurrent_io_tasks == MaxConcurrentIOTasks(
             local=2, remote=7
         )
@@ -557,6 +562,7 @@ def test_max_concurrent_io_tasks_local_remote_env(
     with monkeypatch.context() as m:
         m.setenv("CUDF_POLARS__EXECUTOR__MAX_CONCURRENT_IO_TASKS", '{"remote": 7}')
         config = ConfigOptions.from_polars_engine(pl.GPUEngine(executor="streaming"))
+        assert isinstance(config.executor, StreamingExecutor)
         assert config.executor.max_concurrent_io_tasks == MaxConcurrentIOTasks(
             local=2, remote=7
         )
@@ -567,6 +573,7 @@ def test_max_concurrent_io_tasks_default_unset(
 ) -> None:
     monkeypatch.delenv("CUDF_POLARS__EXECUTOR__MAX_CONCURRENT_IO_TASKS", raising=False)
     config = ConfigOptions.from_polars_engine(pl.GPUEngine(executor="streaming"))
+    assert isinstance(config.executor, StreamingExecutor)
     assert config.executor.max_concurrent_io_tasks == MaxConcurrentIOTasks()
 
     config = ConfigOptions.from_polars_engine(
@@ -575,6 +582,7 @@ def test_max_concurrent_io_tasks_default_unset(
             executor_options={"max_concurrent_io_tasks": 6},
         )
     )
+    assert isinstance(config.executor, StreamingExecutor)
     assert config.executor.max_concurrent_io_tasks == MaxConcurrentIOTasks(
         local=6, remote=6
     )
@@ -587,6 +595,7 @@ def test_max_concurrent_io_tasks_default_unset(
             },
         )
     )
+    assert isinstance(config.executor, StreamingExecutor)
     assert config.executor.max_concurrent_io_tasks == MaxConcurrentIOTasks(
         local=3, remote=7
     )
@@ -597,6 +606,7 @@ def test_max_concurrent_io_tasks_default_unset(
             executor_options={"max_concurrent_io_tasks": None},
         )
     )
+    assert isinstance(config.executor, StreamingExecutor)
     assert config.executor.max_concurrent_io_tasks == MaxConcurrentIOTasks()
 
 
@@ -608,6 +618,7 @@ def test_max_concurrent_io_tasks_accepts_dataclass() -> None:
             executor_options={"max_concurrent_io_tasks": value},
         )
     )
+    assert isinstance(config.executor, StreamingExecutor)
     assert config.executor.max_concurrent_io_tasks is value
 
 
@@ -653,6 +664,7 @@ def test_quent_context_from_env_disabled(monkeypatch: pytest.MonkeyPatch) -> Non
         m.setenv("CUDF_POLARS__EXECUTOR__QUENT_CONTEXT", "0")
         engine = pl.GPUEngine()
         config = ConfigOptions.from_polars_engine(engine)
+        assert isinstance(config.executor, StreamingExecutor)
         assert config.executor.quent_context is None
 
 
@@ -672,6 +684,7 @@ def test_quent_output_root_from_env(
         m.setenv("CUDF_POLARS__EXECUTOR__QUENT_CONTEXT", "1")
         m.setenv("CUDF_POLARS__EXECUTOR__QUENT_OUTPUT_ROOT", str(output_root))
         config = ConfigOptions.from_polars_engine(pl.GPUEngine())
+        assert isinstance(config.executor, StreamingExecutor)
         assert config.executor.quent_context is not None
         assert config.executor.quent_context.output_root == str(output_root)
 
@@ -713,6 +726,7 @@ def test_target_partition_defaults_to_device_memory(
         m.setattr(cudf_polars.utils.config, "get_total_device_memory", lambda: 32 << 30)
 
         config = ConfigOptions.from_polars_engine(pl.GPUEngine(executor="streaming"))
+        assert isinstance(config.executor, StreamingExecutor)
         assert config.executor.min_device_size == 32 << 30
         assert config.executor.target_partition_size == int((32 << 30) * 0.025)
 
@@ -1008,6 +1022,7 @@ def test_dynamic_planning_infer_ordering_from_options() -> None:
             executor_options={"dynamic_planning": {"infer_ordering": False}},
         )
     )
+    assert isinstance(config.executor, StreamingExecutor)
     assert config.executor.dynamic_planning is not None
     assert config.executor.dynamic_planning.infer_ordering is False
 
@@ -1017,6 +1032,7 @@ def test_dynamic_planning_infer_ordering_from_env(
 ) -> None:
     monkeypatch.setenv("CUDF_POLARS__EXECUTOR__DYNAMIC_PLANNING__INFER_ORDERING", "0")
     config = ConfigOptions.from_polars_engine(pl.GPUEngine())
+    assert isinstance(config.executor, StreamingExecutor)
     assert config.executor.dynamic_planning is not None
     assert config.executor.dynamic_planning.infer_ordering is False
 
@@ -1033,6 +1049,7 @@ def test_join_filter_pushdown_options_from_env(
         "1024",
     )
     config = ConfigOptions.from_polars_engine(pl.GPUEngine())
+    assert isinstance(config.executor, StreamingExecutor)
     assert config.executor.join_filter_pushdown is not None
     assert config.executor.join_filter_pushdown.threshold == 0.125
     assert config.executor.join_filter_pushdown.bloom_filter_max_size == 1024
@@ -1043,6 +1060,7 @@ def test_join_filter_pushdown_disabled_from_env(
 ) -> None:
     monkeypatch.setenv("CUDF_POLARS__EXECUTOR__JOIN_FILTER_PUSHDOWN", "0")
     config = ConfigOptions.from_polars_engine(pl.GPUEngine())
+    assert isinstance(config.executor, StreamingExecutor)
     assert config.executor.join_filter_pushdown is None
 
 
@@ -1102,6 +1120,7 @@ def test_join_filter_pushdown_from_instance() -> None:
             executor_options={"join_filter_pushdown": options},
         )
     )
+    assert isinstance(config.executor, StreamingExecutor)
     assert config.executor.join_filter_pushdown is options
 
 
@@ -1115,6 +1134,7 @@ def test_join_filter_pushdown_disabled_from_options(
             executor_options={"join_filter_pushdown": None},
         )
     )
+    assert isinstance(config.executor, StreamingExecutor)
     assert config.executor.join_filter_pushdown is None
     assert hash(config) == hash(config)
 
@@ -1201,6 +1221,7 @@ def test_kvikio_nthreads_default(monkeypatch: pytest.MonkeyPatch) -> None:
         m.delenv("CUDF_POLARS__EXECUTOR__KVIKIO_NTHREADS", raising=False)
         m.delenv("KVIKIO_NTHREADS", raising=False)
         config = ConfigOptions.from_polars_engine(pl.GPUEngine(executor="streaming"))
+        assert isinstance(config.executor, StreamingExecutor)
         assert config.executor.kvikio_nthreads is None
 
     with monkeypatch.context() as m:
@@ -1208,6 +1229,7 @@ def test_kvikio_nthreads_default(monkeypatch: pytest.MonkeyPatch) -> None:
         m.delenv("KVIKIO_NTHREADS", raising=False)
         m.setenv("KVIKIO_REMOTE_IO_BACKEND", "EASY_THREADPOOL")
         config = ConfigOptions.from_polars_engine(pl.GPUEngine(executor="streaming"))
+        assert isinstance(config.executor, StreamingExecutor)
         assert config.executor.kvikio_nthreads == 256
 
 
@@ -1225,6 +1247,7 @@ def test_kvikio_nthreads_default_easy_threadpool(
                 },
             )
         )
+        assert isinstance(config.executor, StreamingExecutor)
         assert config.executor.kvikio_nthreads == 256
 
 
@@ -1235,6 +1258,7 @@ def test_kvikio_nthreads_from_executor_options() -> None:
             executor_options={"kvikio_nthreads": 128},
         )
     )
+    assert isinstance(config.executor, StreamingExecutor)
     assert config.executor.kvikio_nthreads == 128
 
 
@@ -1244,6 +1268,7 @@ def test_kvikio_nthreads_from_env(
     with monkeypatch.context() as m:
         m.setenv("CUDF_POLARS__EXECUTOR__KVIKIO_NTHREADS", "64")
         config = ConfigOptions.from_polars_engine(pl.GPUEngine(executor="streaming"))
+        assert isinstance(config.executor, StreamingExecutor)
         assert config.executor.kvikio_nthreads == 64
 
 
@@ -1256,6 +1281,7 @@ def test_kvikio_nthreads_from_kvikio_env(
         m.delenv("CUDF_POLARS__EXECUTOR__KVIKIO_NTHREADS", raising=False)
         m.setenv("KVIKIO_NTHREADS", "32")
         config = ConfigOptions.from_polars_engine(pl.GPUEngine(executor="streaming"))
+        assert isinstance(config.executor, StreamingExecutor)
         assert config.executor.kvikio_nthreads is None
 
         config = ConfigOptions.from_polars_engine(
@@ -1266,6 +1292,7 @@ def test_kvikio_nthreads_from_kvikio_env(
                 },
             )
         )
+        assert isinstance(config.executor, StreamingExecutor)
         assert config.executor.kvikio_nthreads == 32
 
 
@@ -1276,6 +1303,7 @@ def test_kvikio_nthreads_cudf_polars_env_takes_precedence(
         m.setenv("CUDF_POLARS__EXECUTOR__KVIKIO_NTHREADS", "64")
         m.setenv("KVIKIO_NTHREADS", "32")
         config = ConfigOptions.from_polars_engine(pl.GPUEngine(executor="streaming"))
+        assert isinstance(config.executor, StreamingExecutor)
         assert config.executor.kvikio_nthreads == 64
 
 

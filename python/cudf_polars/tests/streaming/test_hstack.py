@@ -23,7 +23,8 @@ from cudf_polars.streaming.repartition import Repartition
 from cudf_polars.streaming.statistics import collect_statistics
 from cudf_polars.testing.asserts import assert_gpu_result_equal
 from cudf_polars.testing.engine_utils import warns_on_spmd
-from cudf_polars.utils.config import ConfigOptions, StreamingFallbackMode
+from cudf_polars.utils.config import StreamingFallbackMode
+from tests.streaming.conftest import streaming_config
 
 if TYPE_CHECKING:
     import concurrent.futures
@@ -107,7 +108,7 @@ def test_hstack_non_pointwise_redirect_covers_parallel_hstack_handler(
     )
     mask = expr.NamedExpr("m", expr.Literal(DataType(pl.Boolean()), value=True))
     root = Filter(hstack_schema, mask, hstack)
-    config_options = ConfigOptions.from_polars_engine(engine)
+    config_options = streaming_config(engine)
     lower_ir_graph(
         root,
         config_options,
@@ -149,7 +150,7 @@ def test_cse_agg_shared_decomposition(
     ]
     assert len(inner_hstacks) == (1 if comm_subexpr_elim else 0)
 
-    config_options = ConfigOptions.from_polars_engine(engine)
+    config_options = streaming_config(engine)
     lowering = lower_ir_graph(
         ir,
         config_options,

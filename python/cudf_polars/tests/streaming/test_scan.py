@@ -49,10 +49,10 @@ from cudf_polars.testing.asserts import assert_gpu_result_equal
 from cudf_polars.testing.engine_utils import SMALL_MAX_ROWS_PER_PARTITION
 from cudf_polars.testing.io import make_partitioned_source
 from cudf_polars.utils.config import (
-    ConfigOptions,
     MaxConcurrentIOTasks,
     ParquetOptions,
 )
+from tests.streaming.conftest import streaming_config
 
 if TYPE_CHECKING:
     import concurrent.futures
@@ -64,6 +64,9 @@ if TYPE_CHECKING:
 
     import cudf_polars.engine.core
     from cudf_polars.engine.core import StreamingEngine
+    from cudf_polars.utils.config import (
+        ConfigOptions,
+    )
 
 PYARROW_VERSION_LT_24 = parse(pa.__version__) < parse("24")
 
@@ -189,7 +192,7 @@ def test_prefetch_skips_paths_cached_by_stats_collection(
     from cudf_polars import Translator
 
     ir = Translator(q._ldf.visit(), engine).translate_ir()
-    config = ConfigOptions.from_polars_engine(engine)
+    config = streaming_config(engine)
     stats = collect_statistics(ir, config, parquet_stats_executor)
 
     source = stats.scan_stats[ir]
@@ -384,7 +387,7 @@ def test_target_partition_size(
         executor_options={"target_partition_size": blocksize},
     )
     qir = Translator(q._ldf.visit(), _engine).translate_ir()
-    config_options = ConfigOptions.from_polars_engine(_engine)
+    config_options = streaming_config(_engine)
     lowering = lower_ir_graph(
         qir,
         config_options,
@@ -1061,7 +1064,7 @@ def _make_config(target: int) -> ConfigOptions:
         executor="streaming",
         executor_options={"target_partition_size": target},
     )
-    return ConfigOptions.from_polars_engine(engine)
+    return streaming_config(engine)
 
 
 @pytest.mark.parametrize(

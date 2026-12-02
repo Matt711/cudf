@@ -10,7 +10,7 @@ import os
 import warnings
 from functools import cache, partial
 from threading import Lock
-from typing import TYPE_CHECKING, assert_never
+from typing import TYPE_CHECKING
 
 import nvtx
 from cuda.bindings import runtime
@@ -36,6 +36,7 @@ from cudf_polars.utils.config import (
     MemoryResourceConfig,
     _env_get_int,
     get_total_device_memory,
+    is_streaming_config,
 )
 
 if TYPE_CHECKING:
@@ -46,7 +47,11 @@ if TYPE_CHECKING:
 
     from cudf_polars.dsl.ir import IR
     from cudf_polars.typing import NodeTraverser
-    from cudf_polars.utils.config import ConfigOptions, ExecutorType
+    from cudf_polars.utils.config import (
+        ConfigOptions,
+        InMemoryExecutor,
+        StreamingExecutor,
+    )
 
 __all__: list[str] = ["execute_with_cudf"]
 
@@ -135,7 +140,7 @@ def default_memory_resource(
 def set_memory_resource(
     mr: rmm.mr.DeviceMemoryResource | None,
     memory_resource_config: MemoryResourceConfig | None,
-    executor: ExecutorType,
+    executor: StreamingExecutor | InMemoryExecutor,
 ) -> Generator[rmm.mr.DeviceMemoryResource, None, None]:
     """
     Set the current memory resource for an execution block.
@@ -249,7 +254,7 @@ def _callback(
     n_rows: int | None,
     *,
     memory_resource: rmm.mr.DeviceMemoryResource | None,
-    config_options: ConfigOptions[ExecutorType],
+    config_options: ConfigOptions[StreamingExecutor] | ConfigOptions[InMemoryExecutor],
 ) -> pl.DataFrame:
     assert with_columns is None
     assert pyarrow_predicate is None
@@ -265,18 +270,15 @@ def _callback(
             config_options.executor,
         ),
     ):
-        if config_options.executor.name == "in-memory":
-            context = IRExecutionContext()
-            df = ir.evaluate(cache={}, context=context).to_polars()
-            record_signal("gpu_executed", gpu_executed)
-            return df
-        elif config_options.executor.name == "streaming":
+        if is_streaming_config(config_options):
             from cudf_polars.streaming.parallel import evaluate_streaming
 
             df = evaluate_streaming(ir, config_options)
-            record_signal("gpu_executed", gpu_executed)
-            return df
-        assert_never(config_options.executor)
+        else:
+            context = IRExecutionContext()
+            df = ir.evaluate(cache={}, context=context).to_polars()
+        record_signal("gpu_executed", gpu_executed)
+        return df
 
 
 def execute_with_cudf(nt: NodeTraverser, *, config: GPUEngine) -> None:

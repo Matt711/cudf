@@ -18,9 +18,21 @@ from cudf_polars.streaming.benchmarks.utils import (
     ValidationMethod,
     _add_dataset_args,
 )
+from cudf_polars.utils.config import ConfigOptions, is_streaming_config
 
 if TYPE_CHECKING:
     from collections.abc import Generator
+
+    import polars as pl
+
+    from cudf_polars.utils.config import StreamingExecutor
+
+
+def streaming_config(engine: pl.GPUEngine) -> ConfigOptions[StreamingExecutor]:
+    """Return the configuration options of an engine that uses the streaming executor."""
+    config = ConfigOptions.from_polars_engine(engine)
+    assert is_streaming_config(config)
+    return config
 
 
 class PytestGroupAdapter:

@@ -21,7 +21,7 @@ from cudf_polars.streaming.actor_graph.core import determine_fanout_nodes
 from cudf_polars.streaming.base import PartitionInfo, StatsCollector
 from cudf_polars.streaming.parallel import optimize_with_stats
 from cudf_polars.testing.asserts import assert_gpu_result_equal
-from cudf_polars.utils.config import ConfigOptions
+from tests.streaming.conftest import streaming_config
 
 if TYPE_CHECKING:
     from cudf_polars.dsl.ir import IR
@@ -146,7 +146,7 @@ def test_optimize_removes_cache_nodes() -> None:
 
     optimized = optimize_with_stats(
         ir,
-        ConfigOptions.from_polars_engine(engine),
+        streaming_config(engine),
         StatsCollector(),
     )
 

@@ -45,7 +45,8 @@ from cudf_polars.streaming.shuffle import Shuffle
 from cudf_polars.streaming.statistics import collect_statistics
 from cudf_polars.testing.asserts import assert_gpu_result_equal
 from cudf_polars.testing.engine_utils import warns_on_spmd
-from cudf_polars.utils.config import ConfigOptions, StreamingExecutor
+from cudf_polars.utils.config import StreamingExecutor
+from tests.streaming.conftest import streaming_config
 
 if TYPE_CHECKING:
     import concurrent.futures
@@ -286,7 +287,7 @@ def _set_sorted_join_metadata(spmd_engine_factory) -> ChannelMetadata:
     assert_gpu_result_equal(q, engine=engine, check_row_order=False)
     ir = Translator(q._ldf.visit(), engine).translate_ir()
     metadata_collector = evaluate_logical_plan(
-        ir, ConfigOptions.from_polars_engine(engine), collect_metadata=True
+        ir, streaming_config(engine), collect_metadata=True
     )[1]
     assert metadata_collector is not None
     assert len(metadata_collector) == 1
@@ -664,7 +665,7 @@ def test_broadcast_limit(
 
     q = left.join(right, on="y", how="inner")
     ir = Translator(q._ldf.visit(), engine).translate_ir()
-    config_options = ConfigOptions.from_polars_engine(engine)
+    config_options = streaming_config(engine)
     lowering = lower_ir_graph(
         ir,
         config_options,
@@ -713,7 +714,7 @@ def test_shared_join_preserves_partitioning(
         ]
     )
 
-    config_options = ConfigOptions.from_polars_engine(engine)
+    config_options = streaming_config(engine)
     ir = Translator(q._ldf.visit(), engine).translate_ir()
     lowering = lower_ir_graph(
         ir,

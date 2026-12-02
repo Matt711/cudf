@@ -52,6 +52,7 @@ from cudf_polars.engine.core import (
     raise_for_translation_errors,
 )
 from cudf_polars.streaming.rank_aware_source import RankAwareSource, SizedChunks
+from cudf_polars.utils.config import is_streaming_config
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
@@ -589,6 +590,7 @@ def execute_persisted_query(
     translator = Translator(lf._ldf.visit(), engine)
     ir = translator.translate_ir()
     raise_for_translation_errors(translator)
+    assert is_streaming_config(translator.config_options)
     if any(
         _contains_dtype(dtype.polars_type, (pl.Time,)) for dtype in ir.schema.values()
     ):

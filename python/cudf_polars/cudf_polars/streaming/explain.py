@@ -11,7 +11,7 @@ import functools
 import os
 from itertools import groupby
 from pathlib import Path
-from typing import TYPE_CHECKING, TypeGuard
+from typing import TYPE_CHECKING
 
 import pylibcudf as plc
 
@@ -38,7 +38,7 @@ from cudf_polars.streaming.parallel import lower_ir_graph, optimize_with_stats
 from cudf_polars.streaming.statistics import (
     collect_statistics,
 )
-from cudf_polars.utils.config import ConfigOptions
+from cudf_polars.utils.config import ConfigOptions, is_streaming_config
 
 if TYPE_CHECKING:
     from collections.abc import MutableMapping
@@ -49,7 +49,7 @@ if TYPE_CHECKING:
     from cudf_polars.dsl.ir import IR
     from cudf_polars.streaming.base import PartitionInfo, StatsCollector
     from cudf_polars.typing import Schema
-    from cudf_polars.utils.config import InMemoryExecutor, StreamingExecutor
+    from cudf_polars.utils.config import StreamingExecutor
 
 
 @dataclasses.dataclass
@@ -113,6 +113,7 @@ def explain_query(
     ir = Translator(q._ldf.visit(), engine).translate_ir()
 
     if physical:
+        assert is_streaming_config(config)
         with cm:
             stats = collect_statistics(ir, config, executor)
         lowered = lower_ir_graph(ir, config, stats)
@@ -120,7 +121,7 @@ def explain_query(
             lowered.lowered, lowered.partition_info, stats=stats, config=config
         )
     else:
-        if _is_streaming(config):
+        if is_streaming_config(config):
             # Include row-count statistics for the logical plan
             with cm:
                 stats = collect_statistics(ir, config, executor)
@@ -142,6 +143,7 @@ def collect_partition_plan(
     Deduplicates scans that appear multiple times due to subquery structure.
     """
     config = ConfigOptions.from_polars_engine(engine)
+    assert is_streaming_config(config)
     ir = Translator(q._ldf.visit(), engine).translate_ir()
 
     with concurrent.futures.ThreadPoolExecutor(
@@ -358,12 +360,6 @@ def _repr_ir_tree(
         else line
         for line, group in groupby(children_strs)
     )
-
-
-def _is_streaming[E: (StreamingExecutor, InMemoryExecutor)](
-    config: ConfigOptions[E],
-) -> TypeGuard[ConfigOptions[StreamingExecutor]]:
-    return bool(config.executor.name == "streaming")
 
 
 def _repr_schema(schema: tuple[str, ...] | None) -> str:

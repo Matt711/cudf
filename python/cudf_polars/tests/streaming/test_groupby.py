@@ -34,7 +34,8 @@ from cudf_polars.streaming.actor_graph.collectives import (
 from cudf_polars.streaming.actor_graph.collectives.shuffle import ShuffleManager
 from cudf_polars.streaming.actor_graph.core import evaluate_logical_plan
 from cudf_polars.testing.asserts import assert_gpu_result_equal
-from cudf_polars.utils.config import Cluster, ConfigOptions
+from cudf_polars.utils.config import Cluster
+from tests.streaming.conftest import streaming_config
 
 
 @pytest.fixture(scope="module")
@@ -162,7 +163,7 @@ def test_groupby_preserves_truncated_row_order_with_maintain_order(
         )
     )
     expected = q.collect()
-    config = ConfigOptions.from_polars_engine(engine)
+    config = streaming_config(engine)
     if config.executor.cluster == Cluster.RAY:
         result = q.collect(engine=engine)
     else:
@@ -240,7 +241,7 @@ def test_groupby_row_ordering_without_boundaries(spmd_engine_factory) -> None:
     ir = Translator(q._ldf.visit(), engine).translate_ir()
     with patch.object(ordering_collective, "_metadata_has_ordering", return_value=True):
         result, metadata_collector = evaluate_logical_plan(
-            ir, ConfigOptions.from_polars_engine(engine), collect_metadata=True
+            ir, streaming_config(engine), collect_metadata=True
         )
 
     assert_frame_equal(result, q.collect())
@@ -329,7 +330,7 @@ def test_groupby_dynamic_preserves_index_ordering(spmd_engine_factory) -> None:
     )
     ir = Translator(q._ldf.visit(), engine).translate_ir()
     result, metadata_collector = evaluate_logical_plan(
-        ir, ConfigOptions.from_polars_engine(engine), collect_metadata=True
+        ir, streaming_config(engine), collect_metadata=True
     )
     assert_frame_equal(result, q.collect())
 

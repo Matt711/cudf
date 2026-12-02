@@ -28,7 +28,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, NamedTuple, TypeVar
+from typing import TYPE_CHECKING, Literal, NamedTuple, TypeGuard, TypeVar
 
 import kvikio
 import kvikio.defaults
@@ -73,6 +73,7 @@ __all__ = [
     "StreamingExecutor",
     "StreamingFallbackMode",
     "Unspecified",
+    "is_streaming_config",
     "parse_quent_context",
     "resolve_quent_context",
     "resolve_quent_output_root",
@@ -269,6 +270,18 @@ def _make_default_factory[T, DefaultT](
         if v is None:
             return default
         return converter(v)
+
+    return default_factory
+
+
+def _make_required_factory(key: str) -> Callable[[], str]:
+    def default_factory() -> str:
+        v = os.environ.get(key)
+        if v is None:
+            raise TypeError(
+                f"A value is required, either explicitly or via the {key} environment variable."
+            )
+        return v
 
     return default_factory
 
@@ -944,12 +957,7 @@ class MemoryResourceConfig:
 
     _env_prefix = "CUDF_POLARS__MEMORY_RESOURCE_CONFIG"
     qualname: str = dataclasses.field(
-        default_factory=_make_default_factory(
-            f"{_env_prefix}__QUALNAME",
-            str,
-            # We shouldn't reach here if qualname isn't set in the environment.
-            default=None,  # type: ignore[assignment]
-        )
+        default_factory=_make_required_factory(f"{_env_prefix}__QUALNAME")
     )
     options: dict[str, object] | None = dataclasses.field(
         default_factory=_make_default_factory(
@@ -1663,7 +1671,7 @@ class ConfigOptions[ExecutorType: (StreamingExecutor, InMemoryExecutor)]:
     @classmethod
     def from_polars_engine(
         cls, engine: polars.lazyframe.engine_config.GPUEngine
-    ) -> ConfigOptions[ExecutorType]:
+    ) -> ConfigOptions[StreamingExecutor] | ConfigOptions[InMemoryExecutor]:
         """Create a :class:`ConfigOptions` from a :class:`~polars.lazyframe.engine_config.GPUEngine`."""
         # these are the valid top-level keys in the engine.config that
         # the user passes as **kwargs to GPUEngine.
@@ -1770,3 +1778,22 @@ class ConfigOptions[ExecutorType: (StreamingExecutor, InMemoryExecutor)]:
         }
 
         return cls(**kwargs)
+
+
+def is_streaming_config(
+    config: ConfigOptions[StreamingExecutor] | ConfigOptions[InMemoryExecutor],
+) -> TypeGuard[ConfigOptions[StreamingExecutor]]:
+    """
+    Return whether a :class:`ConfigOptions` uses the streaming executor.
+
+    Parameters
+    ----------
+    config
+        The configuration options to check.
+
+    Returns
+    -------
+    True if the executor is a :class:`StreamingExecutor`, which also
+    narrows the type of ``config`` for type checkers.
+    """
+    return bool(config.executor.name == "streaming")
