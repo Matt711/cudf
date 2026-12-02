@@ -84,7 +84,9 @@ class BooleanFunction(Expr):
                 function = None
             if function != "BooleanFunction":
                 raise ValueError("BooleanFunction required")
-            return cls[name]
+            member = getattr(cls, name)
+            assert isinstance(member, cls)
+            return member
 
     __slots__ = ("name", "options")
     _non_child = ("dtype", "name", "options")

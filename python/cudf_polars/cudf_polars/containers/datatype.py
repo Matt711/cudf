@@ -278,7 +278,7 @@ class DataType:
         # Convert DataTypeClass to DataType instance if needed
         # polars allows both pl.Int64 (class) and pl.Int64() (instance)
         self.polars_type = (
-            polars_dtype if isinstance(polars_dtype, pl.DataType) else polars_dtype()
+            polars_dtype() if isinstance(polars_dtype, type) else polars_dtype
         )
         self.plc_type = _from_polars(self.polars_type)
 

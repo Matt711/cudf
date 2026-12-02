@@ -55,7 +55,9 @@ class StructFunction(Expr):
                 function = None
             if function != "StructFunction":
                 raise ValueError("StructFunction required")
-            return cls[name]
+            member = getattr(cls, name)
+            assert isinstance(member, cls)
+            return member
 
     __slots__ = ("name", "options")
     _non_child = ("dtype", "name", "options")

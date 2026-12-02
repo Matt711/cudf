@@ -60,7 +60,9 @@ class ListFunction(Expr):
         @classmethod
         def from_polars(cls, obj: polars._expr_nodes.ListFunction) -> Self:
             """Convert from polars' `ListFunction`."""
-            return cls[str(obj).removeprefix("ListFunction.")]
+            member = getattr(cls, str(obj).removeprefix("ListFunction."))
+            assert isinstance(member, cls)
+            return member
 
     __slots__ = ("name", "options")
     _non_child = ("dtype", "name", "options")

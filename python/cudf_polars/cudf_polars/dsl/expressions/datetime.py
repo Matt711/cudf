@@ -1167,7 +1167,9 @@ class TemporalFunction(Expr):
                 function = None
             if function != "TemporalFunction":
                 raise ValueError("TemporalFunction required")
-            return cls[name]
+            member = getattr(cls, name)
+            assert isinstance(member, cls)
+            return member
 
     __slots__ = ("ambiguous_scalar", "name", "options", "tz_descs")
     _non_child = ("dtype", "name", "options")
