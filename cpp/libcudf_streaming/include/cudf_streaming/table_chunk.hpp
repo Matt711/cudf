@@ -89,11 +89,15 @@ class table_chunk {
    *     destroying @p owner will correctly free the associated device memory.
    *   - When `exclusive_view::NO`, the chunk is considered a non-owning view and
    *     is therefore not spillable.
+   * @param device_alloc_size Device memory used by the table, if the caller already
+   * knows it. It must be at least `cudf::packed_size(table_view)`. When not given,
+   * `cudf::packed_size()` computes it, which synchronizes @p stream.
    */
   table_chunk(cudf::table_view table_view,
               cuda::stream_ref stream,
               rapidsmpf::OwningWrapper&& owner,
-              exclusive_view exclusive_view);
+              exclusive_view exclusive_view,
+              std::optional<std::size_t> device_alloc_size = std::nullopt);
 
   /**
    * @brief Construct a table_chunk from a packed data blob.

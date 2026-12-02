@@ -8,6 +8,7 @@ from libc.stdint cimport int64_t, uint64_t
 from libcpp.memory cimport make_unique, unique_ptr
 from libcpp.utility cimport move
 from pylibcudf.libcudf.table.table_view cimport table_view as cpp_table_view
+from pylibcudf.column cimport Column
 from pylibcudf.table cimport Table
 from cudf_streaming.stream_ref cimport stream_ref
 
@@ -50,7 +51,8 @@ cdef extern from * nogil:
         cuda::stream_ref stream,
         PyObject *owner,
         void(*py_deleter)(void *),
-        bool exclusive_view
+        bool exclusive_view,
+        std::int64_t device_alloc_size
     ) {
         // Called holding the gil.
         // Decref is done by the deleter.
@@ -61,7 +63,10 @@ cdef extern from * nogil:
             rapidsmpf::OwningWrapper(owner, py_deleter),
             exclusive_view ?
                 cudf_streaming::table_chunk::exclusive_view::YES
-                : cudf_streaming::table_chunk::exclusive_view::NO
+                : cudf_streaming::table_chunk::exclusive_view::NO,
+            device_alloc_size < 0
+                ? std::nullopt
+                : std::optional<std::size_t>{static_cast<std::size_t>(device_alloc_size)}
         );
     }
 
@@ -94,6 +99,57 @@ cdef extern from * nogil:
     unique_ptr[cpp_TableChunk] cpp_table_copy(
         unique_ptr[cpp_TableChunk], cpp_MemoryReservation*
     ) except +ex_handler
+
+
+# `cudf::pack` pads every buffer to this alignment (`split_align` in libcudf).
+cdef int64_t _PACK_ALIGNMENT = 64
+
+
+cdef int64_t _round_up_to_pack_alignment(int64_t nbytes):
+    return (nbytes + _PACK_ALIGNMENT - 1) // _PACK_ALIGNMENT * _PACK_ALIGNMENT
+
+
+cdef int64_t _column_alloc_size_bound(Column col):
+    """
+    Upper bound of the packed size of ``col`` from its buffer sizes, or -1.
+
+    The bound is computed on the host. It is -1 when the column views part
+    of a larger buffer (non-zero offset), where buffer sizes say nothing
+    about the packed size.
+    """
+    cdef int64_t ret = 0
+    cdef int64_t child_size
+    if col.offset() != 0:
+        return -1
+    if (data := col.data()) is not None:
+        ret += _round_up_to_pack_alignment(data.nbytes)
+    if (mask := col.null_mask()) is not None:
+        ret += _round_up_to_pack_alignment(mask.nbytes)
+    for child in col.children():
+        child_size = _column_alloc_size_bound(child)
+        if child_size < 0:
+            return -1
+        ret += child_size
+    return ret
+
+
+cdef int64_t _table_alloc_size_bound(Table table):
+    """
+    Upper bound of ``cudf::packed_size(table)`` computed on the host, or -1.
+
+    Computing the exact packed size launches kernels and synchronizes the
+    stream, which costs more than the work of a small chunk.
+    """
+    cdef int64_t ret = 0
+    cdef int64_t col_size
+    if table.num_rows() == 0:
+        return 0
+    for col in table.columns():
+        col_size = _column_alloc_size_bound(col)
+        if col_size < 0:
+            return -1
+        ret += col_size
+    return ret
 
 
 @no_gc_clear
@@ -185,6 +241,11 @@ cdef class TableChunk:
         """
         cdef stream_ref _stream = stream.view()
         cdef cpp_table_view view = table.view()
+        # An exclusive view owns all of its buffers, so their sizes bound the
+        # packed size. Otherwise libcudf computes the exact packed size.
+        cdef int64_t device_alloc_size = (
+            _table_alloc_size_bound(table) if exclusive_view else -1
+        )
         return TableChunk.from_handle(
             cpp_from_table_view_with_owner(
                 view,
@@ -192,6 +253,7 @@ cdef class TableChunk:
                 <PyObject *>table,
                 py_deleter,
                 exclusive_view,
+                device_alloc_size,
             ),
             br,
         )

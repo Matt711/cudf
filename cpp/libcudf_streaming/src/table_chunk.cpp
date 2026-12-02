@@ -103,14 +103,17 @@ table_chunk::table_chunk(std::unique_ptr<cudf::table> table, cuda::stream_ref st
 table_chunk::table_chunk(cudf::table_view table_view,
                          cuda::stream_ref stream,
                          rapidsmpf::OwningWrapper&& owner,
-                         exclusive_view exclusive_view)
+                         exclusive_view exclusive_view,
+                         std::optional<std::size_t> device_alloc_size)
   : owner_{std::move(owner)},
     table_view_{table_view},
     stream_{stream},
     is_spillable_{static_cast<bool>(exclusive_view)}
 {
   data_alloc_size_[static_cast<std::size_t>(rapidsmpf::MemoryType::DEVICE)] =
-    cudf::packed_size(table_view, stream_, rmm::mr::get_current_device_resource_ref());
+    device_alloc_size.has_value()
+      ? *device_alloc_size
+      : cudf::packed_size(table_view, stream_, rmm::mr::get_current_device_resource_ref());
   make_available_cost_ = 0;
 }
 
