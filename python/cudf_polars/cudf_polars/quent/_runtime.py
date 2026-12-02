@@ -34,7 +34,9 @@ if TYPE_CHECKING:
 try:
     import cudf_polars_quent as _quent
 except ImportError:  # pragma: no cover - depends on optional extension
-    _quent = None  # type: ignore[assignment]
+    _HAS_QUENT = False
+else:
+    _HAS_QUENT = True
 
 
 def _dataframe_statistics(frame: DataFrame) -> quent_bindings.DataFrameStatisticsDict:
@@ -63,7 +65,7 @@ class QuentSession:
     """Own one collector-backed generated context and its active FSM handles."""
 
     def __init__(self, collector_address: str) -> None:
-        if _quent is None:  # pragma: no cover
+        if not _HAS_QUENT:  # pragma: no cover
             raise ImportError(
                 "Quent tracing requires the cudf-polars Quent extension. "
                 "Build python/cudf_polars/quent/bridge with maturin."
@@ -393,7 +395,7 @@ def start_collector(
     output_root: str | PathLike[str], *, advertised_host: str | None = None
 ) -> quent_bindings.Collector:
     """Start a collector that writes events to an NDJSON tree."""
-    if _quent is None:  # pragma: no cover
+    if not _HAS_QUENT:  # pragma: no cover
         raise ImportError(
             "Quent tracing requires the cudf-polars Quent extension. "
             "Build python/cudf_polars/quent/bridge with maturin."

@@ -7,7 +7,7 @@ from __future__ import annotations
 import dataclasses
 import operator
 from functools import reduce
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import polars as pl
 
@@ -57,6 +57,7 @@ if TYPE_CHECKING:
 
     from cudf_polars.streaming.base import StatsCollector
     from cudf_polars.streaming.dispatch import LowerIRTransformer, State
+    from cudf_polars.streaming.hint_sorted import HintSortedOptions
     from cudf_polars.typing import GenericTransformer
     from cudf_polars.utils.config import ConfigOptions, StreamingExecutor
 
@@ -149,7 +150,10 @@ def _lower_ir_graph_impl(
     *,
     rank: int = 0,
     nranks: int = 1,
-) -> tuple[LoweringInfo, LowerIRTransformer]:
+) -> tuple[
+    LoweringInfo,
+    CachingVisitor[IR, tuple[IR, MutableMapping[IR, PartitionInfo]], State],
+]:
     state: State = {
         "config_options": config_options,
         "stats": stats,
@@ -166,7 +170,9 @@ def _lower_ir_graph_impl(
         stats,
         plan_metadata=plan_metadata,
     )
-    mapper: LowerIRTransformer = CachingVisitor(lower_ir_node, state=state)
+    mapper: CachingVisitor[IR, tuple[IR, MutableMapping[IR, PartitionInfo]], State] = (
+        CachingVisitor(lower_ir_node, state=state)
+    )
     lowered, partition_info = mapper(optimized)
     return LoweringInfo(
         optimized=optimized,
@@ -257,7 +263,7 @@ def lower_ir_graph_with_node_map(
         ir, config_options, stats, rank=rank, nranks=nranks
     )
     node_map: dict[str, list[str]] = {}
-    for old_node, (new_node, _) in mapper.cache.items():  # type: ignore[attr-defined]
+    for old_node, (new_node, _) in mapper.cache.items():
         new_key = str(new_node.get_stable_id())
         old_key = str(old_node.get_stable_id())
         node_map.setdefault(new_key, []).append(old_key)
@@ -333,14 +339,26 @@ def _(
 ) -> tuple[IR, MutableMapping[IR, PartitionInfo]]:
     if ir.name == "hint_sorted":
         child, partition_info = rec(ir.children[0])
-        new_node = HintSorted(
-            ir.schema,
-            cast(
-                "tuple[tuple[str, ...], tuple[bool, ...], tuple[bool, ...]]",
-                ir.options,
-            ),
-            child,
-        )
+        match ir.options:
+            case (
+                tuple() as names,
+                tuple() as descending,
+                tuple() as nulls_last,
+            ) if (
+                all(isinstance(name, str) for name in names)
+                and all(isinstance(flag, bool) for flag in descending)
+                and all(isinstance(flag, bool) for flag in nulls_last)
+            ):
+                hint_options: HintSortedOptions = (
+                    tuple(str(name) for name in names),
+                    tuple(bool(flag) for flag in descending),
+                    tuple(bool(flag) for flag in nulls_last),
+                )
+            case _:  # pragma: no cover
+                raise AssertionError(
+                    f"Unexpected options for {ir.name!r}: {ir.options!r}"
+                )
+        new_node = HintSorted(ir.schema, hint_options, child)
         partition_info[new_node] = partition_info[child]
         return new_node, partition_info
 

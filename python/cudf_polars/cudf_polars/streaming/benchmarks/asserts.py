@@ -5,8 +5,20 @@
 
 from __future__ import annotations
 
+from typing import TypedDict
+
 import polars as pl
 import polars.testing
+
+
+class _PolarsFrameEqualKwargs(TypedDict):
+    check_row_order: bool
+    check_column_order: bool
+    check_dtypes: bool
+    check_exact: bool
+    categorical_as_str: bool
+    rel_tol: float
+    abs_tol: float
 
 
 class ValidationError(AssertionError):
@@ -152,16 +164,15 @@ def assert_tpch_result_equal(
     """
     detail: dict[str, object]
 
-    polars_kwargs: dict[str, bool | float] = {
+    polars_kwargs: _PolarsFrameEqualKwargs = {
         "check_row_order": check_row_order,
         "check_column_order": check_column_order,
         "check_dtypes": check_dtypes,
         "check_exact": check_exact,
         "categorical_as_str": categorical_as_str,
+        "rel_tol": rel_tol,
+        "abs_tol": abs_tol,
     }
-
-    tol_kwargs = {"rel_tol": rel_tol, "abs_tol": abs_tol}
-    polars_kwargs.update(tol_kwargs)
 
     if left.columns != right.columns:
         extra = set(left.columns) - set(right.columns)
@@ -241,7 +252,7 @@ def assert_tpch_result_equal(
             polars.testing.assert_frame_equal(
                 left,
                 right,
-                **polars_kwargs,  # type: ignore[arg-type]
+                **polars_kwargs,
             )
         except AssertionError as e:
             raise ValidationError(
@@ -294,7 +305,7 @@ def assert_tpch_result_equal(
                 polars.testing.assert_frame_equal(
                     left_sorted,
                     right_sorted,
-                    **polars_kwargs,  # type: ignore[arg-type]
+                    **polars_kwargs,
                 )
             except AssertionError as e:
                 raise ValidationError(
@@ -358,7 +369,7 @@ def assert_tpch_result_equal(
                 polars.testing.assert_frame_equal(
                     sort_for_comparison(result_first),
                     sort_for_comparison(expected_first),
-                    **polars_kwargs,  # type: ignore[arg-type]
+                    **polars_kwargs,
                 )
             except AssertionError as e:
                 raise ValidationError(
@@ -377,7 +388,7 @@ def assert_tpch_result_equal(
                 polars.testing.assert_frame_equal(
                     sort_for_comparison(result_ties.select(by)),
                     sort_for_comparison(expected_ties.select(by)),
-                    **polars_kwargs,  # type: ignore[arg-type]
+                    **polars_kwargs,
                 )
             except AssertionError as e:
                 raise ValidationError(
@@ -394,7 +405,7 @@ def assert_tpch_result_equal(
             polars.testing.assert_frame_equal(
                 left_sorted,
                 right_sorted,
-                **polars_kwargs,  # type: ignore[arg-type]
+                **polars_kwargs,
             )
         except AssertionError as e:
             raise ValidationError(

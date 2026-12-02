@@ -15,9 +15,10 @@ from __future__ import annotations
 
 import argparse
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from statistics import mean
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from rapidsmpf.utils.string import format_bytes
 
@@ -29,7 +30,7 @@ _DESCRIPTION = (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping, Sequence
+    from collections.abc import Iterator, Sequence
 
     from cudf_polars.streaming.benchmarks.utils import (
         FailedRecord,
@@ -67,7 +68,9 @@ def _records(
     run: Mapping[str, object],
 ) -> Mapping[int | str, Sequence[SerializedRecord]]:
     """Return a run's per-iteration records, keyed by query."""
-    return cast("Mapping[int | str, Sequence[SerializedRecord]]", run["records"])
+    records = run["records"]
+    assert isinstance(records, Mapping)
+    return records
 
 
 def iter_records(run: Mapping[str, object]) -> Iterator[SuccessRecord | FailedRecord]:

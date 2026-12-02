@@ -9,7 +9,7 @@ import functools
 import json
 import os
 import uuid
-from typing import TYPE_CHECKING, Literal, Protocol, TypeVar
+from typing import TYPE_CHECKING, Literal, NamedTuple, Protocol, TypeVar
 
 from cudf_polars.dsl.expressions.base import Col, NamedExpr
 from cudf_polars.dsl.expressions.binaryop import BinOp
@@ -49,7 +49,17 @@ class DetailsEmitter(Protocol[DetailsT_contra]):
     def __call__(self, *, values: DetailsT_contra) -> None: ...
 
 
-type OperatorDetails[DetailsT] = tuple[DetailsEmitter[DetailsT], DetailsT]
+class OperatorDetails[DetailsT](NamedTuple):
+    """An emitter together with the details payload it emits."""
+
+    emitter: DetailsEmitter[DetailsT]
+    values: DetailsT
+
+    def emit(self) -> None:
+        """Emit the details through the emitter."""
+        self.emitter(values=self.values)
+
+
 type AnyOperatorDetails = (
     OperatorDetails[quent_bindings.ColumnsDetailsDict]
     | OperatorDetails[quent_bindings.FilterDetailsDict]
@@ -93,7 +103,7 @@ def _operator_details(
 def _(
     node: Scan, operator: quent_bindings.OperatorHandle
 ) -> OperatorDetails[quent_bindings.ScanDetailsDict]:
-    return (
+    return OperatorDetails(
         operator.scan_details,
         {
             "typ": node.typ,
@@ -107,7 +117,7 @@ def _(
 def _(
     node: StreamingScan, operator: quent_bindings.OperatorHandle
 ) -> OperatorDetails[quent_bindings.StreamingScanDetailsDict]:
-    return (
+    return OperatorDetails(
         operator.streaming_scan_details,
         {
             "typ": node.base_scan.typ,
@@ -122,14 +132,14 @@ def _(
 def _(
     node: Join, operator: quent_bindings.OperatorHandle
 ) -> OperatorDetails[quent_bindings.JoinDetailsDict]:
-    return operator.join_details, _join_details(node)
+    return OperatorDetails(operator.join_details, _join_details(node))
 
 
 @_operator_details.register(JoinWithPrefilter)
 def _(
     node: JoinWithPrefilter, operator: quent_bindings.OperatorHandle
 ) -> OperatorDetails[quent_bindings.JoinWithPrefilterDetailsDict]:
-    return (
+    return OperatorDetails(
         operator.join_with_prefilter_details,
         {
             **_join_details(node),
@@ -142,7 +152,7 @@ def _(
 def _(
     node: PushdownFilterHint, operator: quent_bindings.OperatorHandle
 ) -> OperatorDetails[quent_bindings.PushdownFilterHintDetailsDict]:
-    return (
+    return OperatorDetails(
         operator.pushdown_filter_hint_details,
         {
             "target_on": [value.name for value in node.target_on],
@@ -157,21 +167,25 @@ def _(
 def _(
     node: GroupBy, operator: quent_bindings.OperatorHandle
 ) -> OperatorDetails[quent_bindings.KeysDetailsDict]:
-    return operator.group_by_details, {"keys": [value.name for value in node.keys]}
+    return OperatorDetails(
+        operator.group_by_details, {"keys": [value.name for value in node.keys]}
+    )
 
 
 @_operator_details.register(Shuffle)
 def _(
     node: Shuffle, operator: quent_bindings.OperatorHandle
 ) -> OperatorDetails[quent_bindings.KeysDetailsDict]:
-    return operator.shuffle_details, {"keys": [value.name for value in node.keys]}
+    return OperatorDetails(
+        operator.shuffle_details, {"keys": [value.name for value in node.keys]}
+    )
 
 
 @_operator_details.register(Sort)
 def _(
     node: Sort, operator: quent_bindings.OperatorHandle
 ) -> OperatorDetails[quent_bindings.SortDetailsDict]:
-    return (
+    return OperatorDetails(
         operator.sort_details,
         {
             "by": [value.name for value in node.by],
@@ -186,7 +200,7 @@ def _(
 ) -> OperatorDetails[quent_bindings.FilterDetailsDict]:
     expression = _json_expr(node.mask.value)
     assert expression is not None
-    return (
+    return OperatorDetails(
         operator.filter_details,
         {
             "predicate": node.mask.name,
@@ -199,22 +213,25 @@ def _(
 def _(
     node: Select, operator: quent_bindings.OperatorHandle
 ) -> OperatorDetails[quent_bindings.ColumnsDetailsDict]:
-    return operator.select_details, {"columns": [value.name for value in node.exprs]}
+    return OperatorDetails(
+        operator.select_details, {"columns": [value.name for value in node.exprs]}
+    )
 
 
 @_operator_details.register(HStack)
 def _(
     node: HStack, operator: quent_bindings.OperatorHandle
 ) -> OperatorDetails[quent_bindings.ColumnsDetailsDict]:
-    return operator.hstack_details, {"columns": [value.name for value in node.columns]}
+    return OperatorDetails(
+        operator.hstack_details, {"columns": [value.name for value in node.columns]}
+    )
 
 
 def _emit_operator_details(node: IR, operator: quent_bindings.OperatorHandle) -> None:
     """Build and emit schema-defined details for an operator, when available."""
     details = _operator_details(node, operator)
     if details is not None:
-        emit, values = details
-        emit(values=values)  # type: ignore[arg-type]
+        details.emit()
 
 
 def _join_details(node: Join) -> quent_bindings.JoinDetailsDict:

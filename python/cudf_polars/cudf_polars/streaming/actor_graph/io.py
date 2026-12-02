@@ -10,7 +10,7 @@ import functools
 import io
 import math
 from contextlib import nullcontext
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import polars as pl
 from polars.io.plugins import IOSourceScanFunction
@@ -59,7 +59,7 @@ from cudf_polars.streaming.utils import _fallback_inform
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence
 
-    from polars import polars as plrs  # type: ignore[attr-defined]
+    from polars import _plr as plrs
 
     from rapidsmpf.communicator.communicator import Communicator
     from rapidsmpf.streaming.core.channel import Channel
@@ -505,11 +505,10 @@ async def python_scan_node(
                 context,
                 ChannelMetadata(local_count=announced, duplicated=duplicated),
             )
-            sentinel = object()
             seq_num = 0
             while True:
-                chunk = await ir_context.to_thread(next, raw_chunks, sentinel)
-                if chunk is sentinel:
+                chunk = await ir_context.to_thread(next, raw_chunks, None)
+                if chunk is None:
                     break
                 await _process_and_send_chunk(
                     context,
@@ -517,7 +516,7 @@ async def python_scan_node(
                     ir,
                     ir_context,
                     tracer,
-                    cast("pl.DataFrame | DataFrame", chunk),
+                    chunk,
                     seq_num,
                 )
                 seq_num += 1
@@ -1102,20 +1101,20 @@ async def sink_node(
                     # Multiple chunks - use chunked writer
                     df = chunk_to_frame(chunk, child_ir)
                     writer_state = await ir_context.to_thread(
-                        _sink_to_file,  # type: ignore[arg-type]  # (to_thread accepts this keyword-only sink helper)
-                        ir.sink.kind,
-                        ir.sink.path,
-                        ir.sink.options,
-                        writer_state=writer_state,
-                        df=df,
+                        functools.partial(
+                            _sink_to_file,
+                            ir.sink.kind,
+                            ir.sink.path,
+                            ir.sink.options,
+                            writer_state=writer_state,
+                            df=df,
+                        )
                     )
                     del chunk, df
 
                 # Finalize the writer after all chunks are processed
-                if writer_state and ir.sink.kind == "Parquet":
-                    # We know that with ir.sink.kind == "Parquet", writer_state being truthy
-                    # means that it's a ChunkedParquetWriter.
-                    await ir_context.to_thread(writer_state.close, [])  # type: ignore[attr-defined]
+                if isinstance(writer_state, plc.io.parquet.ChunkedParquetWriter):
+                    await ir_context.to_thread(writer_state.close, [])
 
         # Signal completion on the metadata and data channels with empty results
         stream = ir_context.get_cuda_stream()

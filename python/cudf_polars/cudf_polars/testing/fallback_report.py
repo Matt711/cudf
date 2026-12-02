@@ -9,7 +9,7 @@ import json
 import os
 import platform
 import subprocess
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Literal, TypedDict
 
 import pytest
 
@@ -31,6 +31,22 @@ OUTCOME_PRIORITY = {
     "error": 6,
 }
 OBSERVATION_PRIORITY = {"false": 0, "unknown": 1, "true": 2}
+OBSERVATION_NAMES: tuple[Literal["fallback", "gpu_attempted", "gpu_executed"], ...] = (
+    "fallback",
+    "gpu_attempted",
+    "gpu_executed",
+)
+
+
+class ItemRecord(TypedDict):
+    """Aggregated result and execution signals for one pytest item."""
+
+    nodeid: str
+    outcome: str
+    complete: bool
+    fallback: str
+    gpu_attempted: str
+    gpu_executed: str
 
 
 class FallbackReport:
@@ -38,7 +54,7 @@ class FallbackReport:
 
     def __init__(self, path: Path) -> None:
         self.path = path
-        self.tests: dict[str, dict[str, str | bool]] = {}
+        self.tests: dict[str, ItemRecord] = {}
         self.collection: dict[str, object] = {}
         self.worker_failed = False
 
@@ -68,8 +84,8 @@ class FallbackReport:
             outcome = "xpassed" if hasattr(report, "wasxfail") else "passed"
 
         properties = dict(report.user_properties)
-        observations = {}
-        for name in ("fallback", "gpu_attempted", "gpu_executed"):
+        observations: dict[str, str] = {}
+        for name in OBSERVATION_NAMES:
             value = properties.get(f"cudf_polars_{name}", "unknown")
             observations[name] = (
                 value
@@ -81,14 +97,14 @@ class FallbackReport:
         # must not erase earlier observations or turn one item into several tests.
         if previous is not None:
             outcome = max(
-                cast("str", previous["outcome"]),
+                previous["outcome"],
                 outcome,
                 key=OUTCOME_PRIORITY.__getitem__,
             )
-            for name, value in observations.items():
+            for name in OBSERVATION_NAMES:
                 observations[name] = max(
-                    cast("str", previous[name]),
-                    value,
+                    previous[name],
+                    observations[name],
                     key=OBSERVATION_PRIORITY.__getitem__,
                 )
         self.tests[report.nodeid] = {
@@ -96,7 +112,9 @@ class FallbackReport:
             "outcome": outcome,
             "complete": report.when == "teardown"
             or bool(previous and previous["complete"]),
-            **observations,
+            "fallback": observations["fallback"],
+            "gpu_attempted": observations["gpu_attempted"],
+            "gpu_executed": observations["gpu_executed"],
         }
 
     def pytest_sessionfinish(self, session: pytest.Session, exitstatus: int) -> None:

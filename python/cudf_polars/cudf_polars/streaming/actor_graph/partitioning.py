@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Literal
 
 import pylibcudf as plc
 from cudf_streaming.channel_metadata import (
@@ -660,11 +660,11 @@ class NormalizedPartitioning:
         if not keys:
             return cls(None, None)
         if isinstance(keys[0], OrderKey):
-            order_keys = tuple(cast("Sequence[OrderKey]", keys))
+            order_keys = tuple(key for key in keys if isinstance(key, OrderKey))
             key_indices = tuple(key.column_index for key in order_keys)
         else:
             order_keys = None
-            key_indices = tuple(cast("Sequence[int]", keys))
+            key_indices = tuple(key for key in keys if not isinstance(key, OrderKey))
         inter_rank_scheme, local_scheme = cls._normalize_schemes(
             partitioning_metadata,
             key_indices,

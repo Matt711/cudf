@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import dataclasses
 import enum
 import importlib
@@ -105,8 +106,9 @@ except ImportError:
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
+    from types import ModuleType
 
-    from cudf_polars.engine.options import StreamingOptions
+    from cudf_polars.engine.options import EngineOptions, StreamingOptions
     from cudf_polars.quent import QuentConfig
     from cudf_polars.quent._export import BrowserBundleInfo
     from cudf_polars.streaming.benchmarks.pdsds import (
@@ -490,39 +492,37 @@ class VersionInfo:
 class PackageVersions:
     """Information about the versions of the software used to run the query."""
 
-    cudf_polars: str | VersionInfo
+    cudf_polars: VersionInfo | None
     polars: str
     python: str
-    rapidsmpf: str | VersionInfo | None
+    rapidsmpf: VersionInfo | None
     duckdb: str | None
 
     @classmethod
     def collect(cls) -> PackageVersions:
         """Collect the versions of the software used to run the query."""
-        packages = [
-            "cudf_polars",
-            "duckdb",
-            "polars",
-            "rapidsmpf",
-        ]
-        versions: dict[str, str | VersionInfo | None] = {}
-        for name in packages:
-            try:
-                package = importlib.import_module(name)
-            except (AttributeError, ImportError):
-                versions[name] = None
-            else:
-                if name in ("cudf_polars", "rapidsmpf"):
-                    versions[name] = VersionInfo(
-                        version=package.__version__,
-                        commit=package.__git_commit__,
-                    )
-                else:
-                    versions[name] = package.__version__
 
-        versions["python"] = ".".join(str(v) for v in sys.version_info[:3])
-        # we manually ensure that only cudf-polars and rapidsmpf have a VersionInfo
-        return cls(**versions)  # type: ignore[arg-type]
+        def import_or_none(name: str) -> ModuleType | None:
+            try:
+                return importlib.import_module(name)
+            except (AttributeError, ImportError):
+                return None
+
+        def commit_version(package: ModuleType | None) -> VersionInfo | None:
+            if package is None:
+                return None
+            return VersionInfo(
+                version=package.__version__, commit=package.__git_commit__
+            )
+
+        duckdb = import_or_none("duckdb")
+        return cls(
+            cudf_polars=commit_version(import_or_none("cudf_polars")),
+            polars=pl.__version__,
+            python=".".join(str(v) for v in sys.version_info[:3]),
+            rapidsmpf=commit_version(import_or_none("rapidsmpf")),
+            duckdb=None if duckdb is None else duckdb.__version__,
+        )
 
 
 @dataclasses.dataclass
@@ -695,6 +695,48 @@ def record_from_dict(data: SerializedRecord) -> SuccessRecord | FailedRecord:
     raise ValueError(f"Unrecognized iteration status: {status!r}")
 
 
+def record_to_dict(record: SuccessRecord | FailedRecord) -> SerializedRecord:
+    """
+    Write one iteration record in its serialized form.
+
+    Parameters
+    ----------
+    record
+        One iteration record of a run.
+
+    Returns
+    -------
+    The record as a dictionary that can be written as JSON.
+    """
+    match record:
+        case FailedRecord():
+            return {
+                "query": record.query,
+                "iteration": record.iteration,
+                "status": record.status,
+                "traceback": record.traceback,
+            }
+        case SuccessRecord():
+            validation = record.validation_result
+            return {
+                "query": record.query,
+                "iteration": record.iteration,
+                "duration": record.duration,
+                "statistics": copy.deepcopy(record.statistics),
+                "io_summaries": copy.deepcopy(record.io_summaries),
+                "validation_result": (
+                    None
+                    if validation is None
+                    else {
+                        "status": validation.status,
+                        "message": validation.message,
+                        "details": copy.deepcopy(validation.details),
+                    }
+                ),
+                "status": record.status,
+            }
+
+
 @dataclasses.dataclass(kw_only=True)
 class RunConfig:
     """Benchmark run configuration for SPMD / Ray / DuckDB frontends."""
@@ -762,9 +804,8 @@ class RunConfig:
             )
 
         # Update `extra_info.environment` with the captured environment variables.
-        environment = cast(
-            "dict[str, JSON]", self.extra_info.setdefault("environment", {})
-        )
+        environment = self.extra_info.setdefault("environment", {})
+        assert isinstance(environment, dict)
         for var in self.capture_env_vars.split(","):
             var_ = var.strip()
             environment[var_] = os.environ.get(var_)
@@ -937,8 +978,7 @@ class RunConfig:
                 "engine": {k: str(v) for k, v in opts.to_engine_options().items()},
             },
             "records": {
-                k: [cast("SerializedRecord", dataclasses.asdict(r)) for r in v]
-                for k, v in self.records.items()
+                k: [record_to_dict(r) for r in v] for k, v in self.records.items()
             },
             "versions": dataclasses.asdict(self.versions),
             "hardware": dataclasses.asdict(self.hardware),
@@ -954,9 +994,9 @@ class RunConfig:
                 config_options, dict_factory=ConfigOptions.dict_factory
             )
             # discard unserializable / unnecessary UUIDs
-            cast("dict[str, object]", config_dict["executor"]).pop(
-                "quent_context", None
-            )
+            executor_dict = config_dict["executor"]
+            assert isinstance(executor_dict, dict)
+            executor_dict.pop("quent_context", None)
             extra: dict[str, Mapping[str, object]] = {"config_options": config_dict}
 
             if isinstance(engine, StreamingEngine):
@@ -1747,7 +1787,7 @@ def run_polars_in_memory(
 ) -> None:
     """Run benchmark queries using a single-process GPU in-memory engine."""
     run_options = RunOptions.from_args(args)
-    engine_options: dict[str, object] = {
+    engine_options: EngineOptions = {
         **run_config.streaming_options.to_engine_options(),
         "parquet_options": parquet_options,
     }
@@ -1755,7 +1795,7 @@ def run_polars_in_memory(
     start_time_begin = time.monotonic()
     engine = pl.GPUEngine(
         executor="in-memory",
-        **engine_options,  # type: ignore[arg-type]
+        **engine_options,
     )
     startup_duration_ms = _elapsed_ms(start_time_begin)
     records, validation_failures, query_failures = _run_query_loop(
@@ -1795,7 +1835,7 @@ def run_polars_spmd(
     executor_options = get_executor_options(run_config, benchmark=benchmark)
     # "cluster" is reserved — SPMDEngine sets it
     executor_options.pop("cluster", None)
-    engine_options: dict[str, object] = {
+    engine_options: EngineOptions = {
         **run_config.streaming_options.to_engine_options(),
         "parquet_options": parquet_options,
     }
@@ -1881,7 +1921,7 @@ def run_polars_ray(
     executor_options = get_executor_options(run_config, benchmark=benchmark)
     # "cluster" is reserved — RayEngine sets it
     executor_options.pop("cluster", None)
-    engine_options: dict[str, object] = {
+    engine_options: EngineOptions = {
         **run_config.streaming_options.to_engine_options(),
         "parquet_options": parquet_options,
     }
@@ -1959,7 +1999,7 @@ def run_polars_dask(
     executor_options = get_executor_options(run_config, benchmark=benchmark)
     # "cluster" is reserved — DaskEngine sets it
     executor_options.pop("cluster", None)
-    engine_options: dict[str, object] = {
+    engine_options: EngineOptions = {
         **run_config.streaming_options.to_engine_options(),
         "parquet_options": parquet_options,
     }
@@ -2069,8 +2109,10 @@ def _add_browser_bundle_metadata(
     recorded = dataclasses.asdict(bundle)
     path = Path(recorded.pop("path"))
     role = QuentBrowserRole(filename=path.name, **recorded)
-    roles = cast("list[dict[str, object]]", serializable_engine_config["roles"])
-    extra_info = cast("dict[str, JSON]", serializable_engine_config["extra_info"])
+    roles = serializable_engine_config["roles"]
+    extra_info = serializable_engine_config["extra_info"]
+    assert isinstance(roles, list)
+    assert isinstance(extra_info, dict)
     roles.append(dataclasses.asdict(role))
     extra_info["quent-browser-bundle"] = str(path.absolute())
 

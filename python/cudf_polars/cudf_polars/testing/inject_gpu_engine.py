@@ -11,7 +11,7 @@ import sqlite3
 import threading
 from functools import partialmethod, wraps
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Protocol
 
 import packaging.version
 import pytest
@@ -49,6 +49,22 @@ OBSERVATION = pytest.StashKey[Observation]()
 OUTCOMES = pytest.StashKey[list[str]]()
 SELECTION = pytest.StashKey[set[str]]()
 COLLECTION_SKIPS = pytest.StashKey[set[str]]()
+INJECTED_ENGINE = pytest.StashKey[polars.GPUEngine]()
+ORIGINAL_POST_OPT_CALLBACK = pytest.StashKey["PostOptCallbackMethod"]()
+
+
+class PostOptCallbackMethod(Protocol):
+    """The signature of ``polars.GPUEngine._post_opt_callback``."""
+
+    def __call__(
+        self, engine: polars.GPUEngine, /, *, background: bool, eager: bool
+    ) -> Callable[[NodeTraverser, int | None], None] | None:
+        """Return the post-optimization callback for the engine."""
+
+
+def _patch_attribute(owner: type, name: str, value: object) -> None:
+    """Replace a class attribute of another package."""
+    setattr(owner, name, value)
 
 
 class CollectionSkips:
@@ -236,6 +252,13 @@ def pytest_configure(config: pytest.Config) -> None:
         )
 
     collect = polars.LazyFrame.collect
+
+    def collect_with(
+        lf: polars.LazyFrame, kwargs: Mapping[str, object]
+    ) -> polars.DataFrame | InProcessQuery:
+        result: polars.DataFrame | InProcessQuery = collect(lf, **kwargs)  # type: ignore[call-overload]
+        return result
+
     # Tests may collect from several threads at once, for example duckdb's polars
     # source collecting the frames of one query in parallel. cudf-polars sets the
     # current device resource per query, which is not thread safe, so the queries
@@ -251,10 +274,7 @@ def pytest_configure(config: pytest.Config) -> None:
         self: polars.LazyFrame, **kwargs: object
     ) -> polars.DataFrame | InProcessQuery:
         if kwargs.get("engine") is not engine:
-            return cast(
-                "polars.DataFrame | InProcessQuery",
-                collect(self, **kwargs),  # type: ignore[call-overload]
-            )
+            return collect_with(self, kwargs)
         if not injected_engine_lock.acquire(timeout=lock_timeout):
             raise RuntimeError(
                 f"Waited {lock_timeout} s for another collect on the injected GPU "
@@ -262,16 +282,16 @@ def pytest_configure(config: pytest.Config) -> None:
                 "on the injected engine deadlocks."
             )
         try:
-            return cast(
-                "polars.DataFrame | InProcessQuery",
-                collect(self, **kwargs),  # type: ignore[call-overload]
-            )
+            return collect_with(self, kwargs)
         finally:
             injected_engine_lock.release()
 
-    # https://github.com/python/mypy/issues/2427
-    polars.LazyFrame.collect = partialmethod(serialized_collect, engine=engine)  # type: ignore[method-assign, assignment]
-    config._inject_gpu_engine = engine  # type: ignore[attr-defined]
+    _patch_attribute(
+        polars.LazyFrame,
+        "collect",
+        partialmethod(serialized_collect, engine=engine),
+    )
+    config.stash[INJECTED_ENGINE] = engine
     _verify_collect_patch(engine)
 
     post_opt_callback = polars.GPUEngine._post_opt_callback
@@ -285,8 +305,8 @@ def pytest_configure(config: pytest.Config) -> None:
         # including after the originating item's observation has been retired.
         return None if callback is None else bind_observation(callback)
 
-    polars.GPUEngine._post_opt_callback = attributed_callback  # type: ignore[method-assign]
-    config._cudf_polars_post_opt_callback = post_opt_callback  # type: ignore[attr-defined]
+    _patch_attribute(polars.GPUEngine, "_post_opt_callback", attributed_callback)
+    config.stash[ORIGINAL_POST_OPT_CALLBACK] = post_opt_callback
 
     config.addinivalue_line(
         "filterwarnings",
@@ -445,10 +465,10 @@ def _verify_collect_patch(engine: object) -> None:
 
 def pytest_unconfigure(config: pytest.Config) -> None:
     """Tear down the injected engine."""
-    post_opt_callback = getattr(config, "_cudf_polars_post_opt_callback", None)
+    post_opt_callback = config.stash.get(ORIGINAL_POST_OPT_CALLBACK, None)
     if post_opt_callback is not None:
-        polars.GPUEngine._post_opt_callback = post_opt_callback  # type: ignore[method-assign]
-    engine = getattr(config, "_inject_gpu_engine", None)
+        _patch_attribute(polars.GPUEngine, "_post_opt_callback", post_opt_callback)
+    engine = config.stash.get(INJECTED_ENGINE, None)
     if engine is None:
         return
     shutdown = getattr(engine, "shutdown", None)
@@ -458,7 +478,7 @@ def pytest_unconfigure(config: pytest.Config) -> None:
 
 def pytest_report_header(config: pytest.Config) -> str:
     """Report which GPU engine has been injected into polars.LazyFrame.collect."""
-    engine = getattr(config, "_inject_gpu_engine", None)
+    engine = config.stash.get(INJECTED_ENGINE, None)
     cls = type(engine)
     return f"injected GPU engine: {cls.__module__}.{cls.__name__}"
 

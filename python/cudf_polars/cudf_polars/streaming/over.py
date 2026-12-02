@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import itertools
 from collections import defaultdict
-from typing import TYPE_CHECKING, ClassVar, cast
+from typing import TYPE_CHECKING, ClassVar
 
 from cudf_polars.dsl.expr import Agg, Col, Len, NamedExpr
 from cudf_polars.dsl.ir import IR, GroupBy, Select
@@ -60,7 +60,8 @@ def _build_over_groupby_irs(
         of the same shape as the reduction output.
     """
     gw = gw_nodes[0]
-    by_exprs = cast("list[Col]", list(gw.children[: gw.by_count]))
+    by_exprs = [c for c in gw.children[: gw.by_count] if isinstance(c, Col)]
+    assert len(by_exprs) == gw.by_count
     key_named_exprs = [NamedExpr(e.name, e) for e in by_exprs]
     key_schema = {e.name: child_ir.schema[e.name] for e in by_exprs}
 
@@ -203,11 +204,10 @@ def _extract_over_shuffle_indices(
     reference (the multi-partition path only supports Col keys today).
     """
     by_children = expr.children[: expr.by_count]
-    if not all(isinstance(c, Col) for c in by_children):
+    by_cols = [c for c in by_children if isinstance(c, Col)]
+    if len(by_cols) != len(by_children):
         return None
-    return names_to_indices(
-        tuple(cast("Col", c).name for c in by_children), child_schema
-    )
+    return names_to_indices(tuple(c.name for c in by_cols), child_schema)
 
 
 def _decompose_grouped_window_node(

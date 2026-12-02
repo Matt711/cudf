@@ -107,20 +107,17 @@ def assert_gpu_result_equal(
         if engine.nranks > 1:
             got = allgather_polars_dataframe(engine=engine, local_df=got, op_id=0)
 
-    assert_kwargs_bool: dict[str, bool] = {
-        "check_row_order": check_row_order,
-        "check_column_order": check_column_order,
-        "check_dtypes": check_dtypes,
-        "check_exact": check_exact,
-        "categorical_as_str": categorical_as_str,
-    }
-
-    tol_kwargs: dict[str, float] = {"rel_tol": rtol, "abs_tol": atol}
-
-    # the type checker errors with:
-    # Argument 4 to "assert_frame_equal" has incompatible type "**dict[str, float]"; expected "bool"  [arg-type]
-    # which seems to be a bug in the type checker / type annotations.
-    assert_frame_equal(expect, got, **assert_kwargs_bool, **tol_kwargs)  # type: ignore[arg-type]
+    assert_frame_equal(
+        expect,
+        got,
+        check_row_order=check_row_order,
+        check_column_order=check_column_order,
+        check_dtypes=check_dtypes,
+        check_exact=check_exact,
+        categorical_as_str=categorical_as_str,
+        rel_tol=rtol,
+        abs_tol=atol,
+    )
 
 
 def assert_ir_translation_raises(

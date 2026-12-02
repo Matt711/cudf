@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypedDict
 
 import polars as pl
 
@@ -15,6 +15,14 @@ from cudf_polars.streaming.benchmarks.utils import QueryResult, get_data
 
 if TYPE_CHECKING:
     from cudf_polars.streaming.benchmarks.utils import RunConfig
+
+
+class _Channel(TypedDict):
+    lf: pl.LazyFrame
+    sold_date_col: str
+    item_sk_col: str
+    addr_sk_col: str
+    ext_col: str
 
 
 def duckdb_impl(run_config: RunConfig) -> str:
@@ -131,7 +139,7 @@ def polars_impl(run_config: RunConfig) -> QueryResult:
         item.filter(pl.col("i_color").is_in(colors)).select(["i_item_id"]).unique()
     )
 
-    channels = [
+    channels: list[_Channel] = [
         {
             "lf": store_sales,
             "sold_date_col": "ss_sold_date_sk",
@@ -157,7 +165,7 @@ def polars_impl(run_config: RunConfig) -> QueryResult:
 
     per_channel = [
         (
-            ch["lf"]  # type: ignore[attr-defined]
+            ch["lf"]
             .join(item, left_on=ch["item_sk_col"], right_on="i_item_sk")
             .join(color_item_ids_lf, on="i_item_id")
             .join(date_dim, left_on=ch["sold_date_col"], right_on="d_date_sk")
@@ -170,7 +178,7 @@ def polars_impl(run_config: RunConfig) -> QueryResult:
             .group_by("i_item_id")
             # Polars sum() returns 0 for all-null groups; SQL returns NULL.
             # See https://github.com/NVIDIA/cudf/issues/19560.
-            .agg(sql_sum(pl.col(str(ch["ext_col"]))).alias("total_sales"))
+            .agg(sql_sum(pl.col(ch["ext_col"])).alias("total_sales"))
             .select(["i_item_id", "total_sales"])
         )
         for ch in channels
