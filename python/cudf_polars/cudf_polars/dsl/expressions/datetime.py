@@ -10,7 +10,7 @@ import re
 import zoneinfo
 from enum import IntEnum, auto
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar, NamedTuple, cast
+from typing import TYPE_CHECKING, ClassVar, NamedTuple
 
 import polars as pl
 from polars.exceptions import ComputeError, InvalidOperationError, SchemaError
@@ -22,7 +22,7 @@ from cudf_polars.dsl.expressions.base import ExecutionContext, Expr
 from cudf_polars.dsl.utils.reshape import broadcast
 
 if TYPE_CHECKING:
-    from typing import Literal, Self
+    from typing import Self
 
     from polars import _plr as polars
 
@@ -738,7 +738,9 @@ def _plan_truncate(dtype: DataType, every: str) -> _TruncatePlan:
         raise NotImplementedError(  # pragma: no cover; polars raises first
             f"dt.truncate on {dtype.polars_type}"
         )
-    time_zone = cast("pl.Datetime", dtype.polars_type).time_zone
+    polars_type = dtype.polars_type
+    assert isinstance(polars_type, pl.Datetime)
+    time_zone = polars_type.time_zone
     if time_zone not in {None, "UTC"}:
         # polars truncates in local time for time zone aware datetimes.
         raise NotImplementedError(
@@ -1294,7 +1296,9 @@ class TemporalFunction(Expr):
                     f"`{ambiguous.dtype.polars_type}`"
                 )
             if isinstance(ambiguous, Literal):
-                self.ambiguous_scalar = cast("str | None", ambiguous.value)
+                ambiguous_value = ambiguous.value
+                assert ambiguous_value is None or isinstance(ambiguous_value, str)
+                self.ambiguous_scalar = ambiguous_value
                 if self.ambiguous_scalar is not None and self.ambiguous_scalar not in {
                     "earliest",
                     "latest",
@@ -1305,13 +1309,16 @@ class TemporalFunction(Expr):
                         f"Invalid argument {self.ambiguous_scalar}, expected one of: "
                         '"earliest", "latest", "null", "raise"'
                     )
-            from_zone = cast(
-                "pl.Datetime", self.children[0].dtype.polars_type
-            ).time_zone
-            self.tz_descs = (
-                _get_tz_desc(from_zone),
-                _get_tz_desc(cast("str | None", self.options[0])),
-            )
+            from_type = self.children[0].dtype.polars_type
+            assert isinstance(from_type, pl.Datetime)
+            match self.options:
+                case (str() | None as to_zone, *_):
+                    pass
+                case _:  # pragma: no cover
+                    raise AssertionError(
+                        f"Unexpected options for {self.name!r}: {self.options!r}"
+                    )
+            self.tz_descs = (_get_tz_desc(from_type.time_zone), _get_tz_desc(to_zone))
         elif (
             self.name in self._LOCAL_FIELDS
             or self.name is TemporalFunction.Name.ToString
@@ -1387,7 +1394,13 @@ class TemporalFunction(Expr):
             )
         if self.name is TemporalFunction.Name.ReplaceTimeZone:
             column, ambiguous = columns
-            non_existent = cast("str", self.options[1])
+            match self.options:
+                case (_, str() as non_existent, *_):
+                    pass
+                case _:  # pragma: no cover
+                    raise AssertionError(
+                        f"Unexpected options for {self.name!r}: {self.options!r}"
+                    )
             from_desc, to_desc = self.tz_descs
             stream = df.stream
             if from_desc == to_desc and (
@@ -1574,7 +1587,13 @@ class TemporalFunction(Expr):
             return Column(result, dtype=self.dtype)
         if self.name is TemporalFunction.Name.TimeStamp:
             (column,) = columns
-            (time_unit,) = cast("tuple[Literal['ns', 'us', 'ms']]", self.options)
+            match self.options:
+                case ("ns" | "us" | "ms" as time_unit,):
+                    pass
+                case _:  # pragma: no cover
+                    raise AssertionError(
+                        f"Unexpected options for {self.name!r}: {self.options!r}"
+                    )
             # Rescale the timestamp to the requested resolution
             df_stream = df.stream
             return column.astype(
@@ -1582,10 +1601,17 @@ class TemporalFunction(Expr):
             ).astype(self.dtype, stream=df_stream)
         elif self.name is TemporalFunction.Name.Round:
             (column, _) = columns
+            match self.options:
+                case (plc.datetime.RoundingFrequency() as frequency,):
+                    pass
+                case _:  # pragma: no cover
+                    raise AssertionError(
+                        f"Unexpected options for {self.name!r}: {self.options!r}"
+                    )
             return Column(
                 plc.datetime.round_datetimes(
                     column.obj,
-                    cast("plc.datetime.RoundingFrequency", self.options[0]),
+                    frequency,
                     stream=df.stream,
                 ),
                 dtype=self.dtype,
@@ -1593,7 +1619,13 @@ class TemporalFunction(Expr):
         elif self.name is TemporalFunction.Name.OffsetBy:
             (column, _) = columns
             # polars adds the ticks with INT64 arithmetic, wrapping on overflow.
-            (ticks,) = cast("tuple[plc.Column | int]", self.options)
+            match self.options:
+                case (plc.Column() | int() as ticks,):
+                    pass
+                case _:  # pragma: no cover
+                    raise AssertionError(
+                        f"Unexpected options for {self.name!r}: {self.options!r}"
+                    )
             shifted = _wrapping(
                 plc.binaryop.BinaryOperator.ADD,
                 column.astype(_INT64_DTYPE, stream=df.stream).obj,
@@ -1605,8 +1637,15 @@ class TemporalFunction(Expr):
             )
         elif self.name is TemporalFunction.Name.Truncate:
             (column, _) = columns
+            match self.options:
+                case _TruncatePlan() as plan:
+                    pass
+                case _:  # pragma: no cover
+                    raise AssertionError(
+                        f"Unexpected options for {self.name!r}: {self.options!r}"
+                    )
             return Column(
-                _truncate(column.obj, cast("_TruncatePlan", self.options), df.stream),
+                _truncate(column.obj, plan, df.stream),
                 dtype=self.dtype,
             )
         elif self.name is TemporalFunction.Name.Date:
@@ -1680,7 +1719,13 @@ class TemporalFunction(Expr):
             )
         elif self.name == TemporalFunction.Name.ToString:
             (column,) = columns
-            (format_string,) = cast("tuple[str]", self.options)
+            match self.options:
+                case (str() as format_string,):
+                    pass
+                case _:  # pragma: no cover
+                    raise AssertionError(
+                        f"Unexpected options for {self.name!r}: {self.options!r}"
+                    )
             if format_string == "":
                 # libcudf doesn't support empty format strings, but polars
                 # returns empty strings for each row in this case

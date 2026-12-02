@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from enum import IntEnum, auto
 from functools import partial, reduce
-from typing import TYPE_CHECKING, ClassVar, cast
+from typing import TYPE_CHECKING, ClassVar
 
 import polars as pl
 from polars.exceptions import ComputeError, InvalidOperationError
@@ -42,7 +42,9 @@ def _nesting_level(dtype: pl.DataType) -> int:
     current = dtype
     while isinstance(current, pl.List):
         level += 1
-        current = cast("pl.DataType", current.inner)
+        inner = current.inner
+        assert isinstance(inner, pl.DataType)
+        current = inner
     return level
 
 
@@ -142,7 +144,13 @@ class BooleanFunction(Expr):
             # One list per row, rather than a single list to test membership of.
             raise NotImplementedError("is_in with a per-row list haystack")
         if self.name is BooleanFunction.Name.IsClose:
-            abs_tol, rel_tol, _ = cast("tuple[float, float, object]", self.options)
+            match self.options:
+                case (float() as abs_tol, float() as rel_tol, _):
+                    pass
+                case _:  # pragma: no cover
+                    raise AssertionError(
+                        f"Unexpected options for {self.name!r}: {self.options!r}"
+                    )
             if abs_tol < 0.0:
                 raise ComputeError(f"`abs_tol` must be non-negative but got {abs_tol}")
             if rel_tol < 0.0:
@@ -576,10 +584,13 @@ class BooleanFunction(Expr):
                 (exploded,) = plc.lists.explode_outer(
                     plc.Table([haystack.obj]), 0, stream=df.stream
                 ).columns()
-                haystack = Column(
-                    exploded,
-                    dtype=DataType(cast("pl.List", haystack.dtype.polars_type).inner),
-                ).astype(needles.dtype, stream=df.stream)
+                list_type = haystack.dtype.polars_type
+                assert isinstance(list_type, pl.List)
+                inner = list_type.inner
+                assert isinstance(inner, pl.DataType)
+                haystack = Column(exploded, dtype=DataType(inner)).astype(
+                    needles.dtype, stream=df.stream
+                )
             else:
                 haystack_size = haystack.size
             if haystack_size and haystack.null_count == haystack.size:

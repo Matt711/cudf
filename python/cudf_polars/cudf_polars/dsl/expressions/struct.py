@@ -8,9 +8,9 @@ from __future__ import annotations
 
 from enum import IntEnum, auto
 from io import StringIO
-from typing import TYPE_CHECKING, ClassVar, cast
+from typing import TYPE_CHECKING, ClassVar
 
-import polars as pl  # noqa: TC002 (used at runtime for pl.Struct, pl.Series etc.)
+import polars as pl
 
 import pylibcudf as plc
 
@@ -89,7 +89,9 @@ class StructFunction(Expr):
             StructFunction.Name.RenameFields,
             StructFunction.Name.MapFieldNames,
         }:
-            fields = cast("pl.Struct", self.dtype.polars_type).fields
+            struct_type = self.dtype.polars_type
+            assert isinstance(struct_type, pl.Struct)
+            fields = struct_type.fields
             if len({field.name for field in fields}) != len(fields):
                 raise NotImplementedError(
                     f"Struct function {self.name} with duplicate field names"
@@ -103,12 +105,12 @@ class StructFunction(Expr):
         (column,) = columns
         # Type checker doesn't know polars only calls StructFunction with struct types
         if self.name == StructFunction.Name.FieldByName:
+            struct_type = self.children[0].dtype.polars_type
+            assert isinstance(struct_type, pl.Struct)
             field_index = next(
                 (
                     i
-                    for i, field in enumerate(
-                        cast("pl.Struct", self.children[0].dtype.polars_type).fields
-                    )
+                    for i, field in enumerate(struct_type.fields)
                     if field.name == self.options[0]
                 ),
                 None,
@@ -129,17 +131,14 @@ class StructFunction(Expr):
                     make_empty_column(self.dtype, df.stream),
                     dtype=self.dtype,
                 )
+            struct_type = self.children[0].dtype.polars_type
+            assert isinstance(struct_type, pl.Struct)
             buff = StringIO()
             target = plc.io.SinkInfo([buff])
             table = plc.Table(column.obj.children())
             metadata = plc.io.TableWithMetadata(
                 table,
-                [
-                    (field.name, [])
-                    for field in cast(
-                        "pl.Struct", self.children[0].dtype.polars_type
-                    ).fields
-                ],
+                [(field.name, []) for field in struct_type.fields],
             )
             options = (
                 plc.io.json.JsonWriterOptions.builder(target, table)

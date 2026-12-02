@@ -10,9 +10,9 @@ import functools
 import re
 from datetime import datetime
 from enum import IntEnum, auto
-from typing import TYPE_CHECKING, ClassVar, cast
+from typing import TYPE_CHECKING, ClassVar
 
-from polars import Struct as pl_Struct  # noqa: TC002 (used in runtime cast())
+import polars as pl
 from polars.exceptions import InvalidOperationError
 
 import pylibcudf as plc
@@ -36,17 +36,17 @@ __all__ = ["StringFunction"]
 JsonDecodeType = list[tuple[str, plc.DataType, "JsonDecodeType"]]
 
 
+def _unexpected_options(name: object, options: object) -> AssertionError:
+    return AssertionError(f"Unexpected options for {name!r}: {options!r}")
+
+
 def _dtypes_for_json_decode(dtype: DataType) -> JsonDecodeType:
     """Get the dtypes for json decode."""
-    # Type checker doesn't narrow polars_type through dtype.id() check
-    if dtype.id() == plc.TypeId.STRUCT:
+    polars_type = dtype.polars_type
+    if dtype.id() == plc.TypeId.STRUCT and isinstance(polars_type, pl.Struct):
         return [
             (field.name, child.plc_type, _dtypes_for_json_decode(child))
-            for field, child in zip(
-                cast("pl_Struct", dtype.polars_type).fields,
-                dtype.children,
-                strict=True,
-            )
+            for field, child in zip(polars_type.fields, dtype.children, strict=True)
         ]
     else:
         return []
@@ -185,23 +185,34 @@ class StringFunction(Expr):
         if self.name not in self._valid_ops:
             raise NotImplementedError(f"String function {self.name!r}")
         if self.name is StringFunction.Name.CountMatches:
-            (literal,) = cast("tuple[bool]", self.options)
+            match self.options:
+                case (bool() as literal,):
+                    pass
+                case _:  # pragma: no cover
+                    raise _unexpected_options(self.name, self.options)
             literal_expr = self.children[1]
             assert isinstance(literal_expr, Literal)
-            pattern = cast("str", literal_expr.value)
+            pattern = literal_expr.value
+            assert isinstance(pattern, str)
             if literal:
                 # libcudf has no literal count; escape the pattern so the
                 # regex engine matches it verbatim.
                 pattern = re.escape(pattern)
             self._regex_program = self._create_regex_program(pattern)
         elif self.name is StringFunction.Name.Contains:
-            literal, strict = cast("tuple[bool, bool]", self.options)
+            match self.options:
+                case (bool() as literal, bool() as strict):
+                    pass
+                case _:  # pragma: no cover
+                    raise _unexpected_options(self.name, self.options)
             if not literal:
-                if not isinstance(self.children[1], Literal):
+                pattern_expr = self.children[1]
+                if not isinstance(pattern_expr, Literal):
                     raise NotImplementedError(
                         "Regex contains only supports a scalar pattern"
                     )
-                pattern = cast("str", self.children[1].value)
+                pattern = pattern_expr.value
+                assert isinstance(pattern, str)
                 if pattern == "":
                     self._empty_regex = True
                 elif strict:
@@ -216,10 +227,15 @@ class StringFunction(Expr):
         elif self.name is StringFunction.Name.EscapeRegex:
             self._regex_program = self._create_regex_program(self._ESCAPE_REGEX_PATTERN)
         elif self.name is StringFunction.Name.Extract:
-            (group_index,) = cast("tuple[int]", self.options)
+            match self.options:
+                case (int() as group_index,):
+                    pass
+                case _:  # pragma: no cover
+                    raise _unexpected_options(self.name, self.options)
             literal_expr = self.children[1]
             assert isinstance(literal_expr, Literal)
-            pattern = cast("str", literal_expr.value)
+            pattern = literal_expr.value
+            assert isinstance(pattern, str)
             if group_index == 0:
                 # libcudf can only extract capture groups, so wrap the whole
                 # pattern in an outer group to emulate extracting group 0
@@ -227,16 +243,26 @@ class StringFunction(Expr):
                 pattern = f"({pattern})"
             self._regex_program = self._create_regex_program(pattern)
         elif self.name is StringFunction.Name.ExtractGroups:
-            (_, pattern) = cast("tuple[object, str]", self.options)
+            match self.options:
+                case (_, str() as pattern):
+                    pass
+                case _:  # pragma: no cover
+                    raise _unexpected_options(self.name, self.options)
             self._regex_program = self._create_regex_program(pattern)
         elif self.name is StringFunction.Name.Find:
-            literal, strict = cast("tuple[bool, bool]", self.options)
+            match self.options:
+                case (bool() as literal, bool() as strict):
+                    pass
+                case _:  # pragma: no cover
+                    raise _unexpected_options(self.name, self.options)
             if not literal:
-                if not isinstance(self.children[1], Literal):
+                pattern_expr = self.children[1]
+                if not isinstance(pattern_expr, Literal):
                     raise NotImplementedError(
                         "Regex contains only supports a scalar pattern"
                     )
-                pattern = cast("str", self.children[1].value)
+                pattern = pattern_expr.value
+                assert isinstance(pattern, str)
                 if pattern == "":
                     self._empty_regex = True
                 elif strict:
@@ -249,20 +275,27 @@ class StringFunction(Expr):
                     else:
                         self._regex_program = self._create_regex_program(pattern)
         elif self.name is StringFunction.Name.Replace:
-            _, literal = cast("tuple[object, bool]", self.options)
+            match self.options:
+                case (_, bool() as literal):
+                    pass
+                case _:  # pragma: no cover
+                    raise _unexpected_options(self.name, self.options)
             if not literal:
                 raise NotImplementedError("literal=False is not supported for replace")
             if not all(isinstance(expr, Literal) for expr in self.children[1:]):
                 raise NotImplementedError("replace only supports scalar target")
             target = self.children[1]
-            # Above, we raise NotImplementedError if the target is not a Literal,
-            # so we can safely access .value here.
-            if target.value == "":  # type: ignore[attr-defined]
+            assert isinstance(target, Literal)
+            if target.value == "":
                 raise NotImplementedError(
                     "libcudf replace does not support empty strings"
                 )
         elif self.name is StringFunction.Name.ReplaceMany:
-            ascii_case_insensitive, leftmost = cast("tuple[bool, bool]", self.options)
+            match self.options:
+                case (bool() as ascii_case_insensitive, bool() as leftmost):
+                    pass
+                case _:  # pragma: no cover
+                    raise _unexpected_options(self.name, self.options)
             if leftmost:
                 raise NotImplementedError(
                     "leftmost=True not implemented for replace_many"
@@ -298,7 +331,11 @@ class StringFunction(Expr):
                     "Slice does not support float literal start and stop values"
                 )
         elif self.name is StringFunction.Name.SplitExact:
-            (_, inclusive) = cast("tuple[object, bool]", self.options)
+            match self.options:
+                case (_, bool() as inclusive):
+                    pass
+                case _:  # pragma: no cover
+                    raise _unexpected_options(self.name, self.options)
             if inclusive:
                 raise NotImplementedError(f"{inclusive=} is not supported for split")
         elif self.name is StringFunction.Name.SplitRegex:
@@ -307,9 +344,16 @@ class StringFunction(Expr):
                 "String split with regex (literal=False) is not supported."
             )
         elif self.name is StringFunction.Name.Strptime:
-            format, strict, exact, cache = cast(
-                "tuple[str | None, bool, bool, bool]", self.options
-            )
+            match self.options:
+                case (
+                    str() | None as format,
+                    bool() as strict,
+                    bool() as exact,
+                    bool() as cache,
+                ):
+                    pass
+                case _:  # pragma: no cover
+                    raise _unexpected_options(self.name, self.options)
             if not format and not strict:
                 raise NotImplementedError("format inference requires strict checking")
             if cache:
@@ -377,7 +421,11 @@ class StringFunction(Expr):
                 stream=df.stream,
             )
 
-            delimiter, ignore_nulls = cast("tuple[str, bool]", self.options)
+            match self.options:
+                case (str() as delimiter, bool() as ignore_nulls):
+                    pass
+                case _:  # pragma: no cover
+                    raise _unexpected_options(self.name, self.options)
 
             return Column(
                 plc.strings.combine.concatenate(
@@ -401,7 +449,11 @@ class StringFunction(Expr):
             column = child.evaluate(df, context=context).astype(
                 self.dtype, stream=df.stream
             )
-            delimiter, ignore_nulls = cast("tuple[str, bool]", self.options)
+            match self.options:
+                case (str() as delimiter, bool() as ignore_nulls):
+                    pass
+                case _:  # pragma: no cover
+                    raise _unexpected_options(self.name, self.options)
             if column.null_count > 0 and not ignore_nulls:
                 return Column(
                     plc.Column.all_null_like(column.obj, 1, stream=df.stream),
@@ -448,7 +500,8 @@ class StringFunction(Expr):
             if isinstance(self.children[1], Literal):
                 width = self.children[1]
                 assert isinstance(width, Literal)
-                if width.value is None:
+                width_value = width.value
+                if width_value is None:
                     return Column(
                         plc.Column.from_scalar(
                             plc.Scalar.from_py(
@@ -459,9 +512,10 @@ class StringFunction(Expr):
                         ),
                         self.dtype,
                     )
+                assert isinstance(width_value, int)
                 return Column(
                     plc.strings.padding.zfill(
-                        column.obj, cast("int", width.value), stream=df.stream
+                        column.obj, width_value, stream=df.stream
                     ),
                     self.dtype,
                 )
@@ -480,7 +534,11 @@ class StringFunction(Expr):
             child, arg = self.children
             column = child.evaluate(df, context=context)
 
-            literal, _ = cast("tuple[bool, object]", self.options)
+            match self.options:
+                case (bool() as literal, _):
+                    pass
+                case _:  # pragma: no cover
+                    raise _unexpected_options(self.name, self.options)
             if literal:
                 pat = arg.evaluate(df, context=context)
                 pattern = (
@@ -519,7 +577,11 @@ class StringFunction(Expr):
                     dtype=self.dtype,
                 )
         elif self.name is StringFunction.Name.ContainsAny:
-            (ascii_case_insensitive,) = cast("tuple[bool]", self.options)
+            match self.options:
+                case (bool() as ascii_case_insensitive,):
+                    pass
+                case _:  # pragma: no cover
+                    raise _unexpected_options(self.name, self.options)
             child, arg = self.children
             plc_column = child.evaluate(df, context=context).obj
             plc_targets = arg.evaluate(df, context=context).obj
@@ -555,7 +617,11 @@ class StringFunction(Expr):
                 dtype=self.dtype,
             )
         elif self.name is StringFunction.Name.Extract:
-            (group_index,) = cast("tuple[int]", self.options)
+            match self.options:
+                case (int() as group_index,):
+                    pass
+                case _:  # pragma: no cover
+                    raise _unexpected_options(self.name, self.options)
             plc_column = self.children[0].evaluate(df, context=context).obj
             # group_index 0 wraps the pattern in an outer group (see __init__),
             # so the whole match is the first (0-indexed) libcudf capture group.
@@ -576,7 +642,11 @@ class StringFunction(Expr):
                 dtype=self.dtype,
             )
         elif self.name is StringFunction.Name.Find:
-            literal, _ = cast("tuple[bool, object]", self.options)
+            match self.options:
+                case (bool() as literal, _):
+                    pass
+                case _:  # pragma: no cover
+                    raise _unexpected_options(self.name, self.options)
             (child, expr) = self.children
             column = child.evaluate(df, context=context)
             plc_column = column.obj
@@ -659,7 +729,11 @@ class StringFunction(Expr):
                 dtype=self.dtype,
             )
         elif self.name is StringFunction.Name.ToInteger:
-            (strict,) = cast("tuple[bool]", self.options)
+            match self.options:
+                case (bool() as strict,):
+                    pass
+                case _:  # pragma: no cover
+                    raise _unexpected_options(self.name, self.options)
             plc_column = self.children[0].evaluate(df, context=context).obj
             parse_ok = plc.strings.convert.convert_integers.is_integer(
                 plc_column, self.dtype.plc_type, stream=df.stream
@@ -751,8 +825,10 @@ class StringFunction(Expr):
             # from the last element of the string. If the end index would be
             # below zero, an empty string is returned.
             # Do this maths on the host
-            slice_start = cast("int", expr_offset.value)
-            length = cast("int | None", expr_length.value)
+            slice_start = expr_offset.value
+            length = expr_length.value
+            assert isinstance(slice_start, int)
+            assert length is None or isinstance(length, int)
             slice_stop: int | None
 
             if length == 0:
@@ -777,7 +853,11 @@ class StringFunction(Expr):
             StringFunction.Name.SplitN,
         }:
             is_split_n = self.name is StringFunction.Name.SplitN
-            n = cast("int", self.options[0])
+            match self.options:
+                case (int() as n, *_):
+                    pass
+                case _:  # pragma: no cover
+                    raise _unexpected_options(self.name, self.options)
             child, expr = self.children
             column = child.evaluate(df, context=context)
             if n == 1 and self.name is StringFunction.Name.SplitN:
@@ -840,12 +920,14 @@ class StringFunction(Expr):
             )
             if self.name == StringFunction.Name.StripPrefix:
                 find = plc.strings.find.starts_with
-                strip_start = len(cast("str", expr.value))
+                assert isinstance(expr.value, str)
+                strip_start = len(expr.value)
                 strip_end: int | None = None
             else:
                 find = plc.strings.find.ends_with
                 strip_start = 0
-                strip_end = -len(cast("str", expr.value))
+                assert isinstance(expr.value, str)
+                strip_end = -len(expr.value)
 
             mask = find(plc_column, target, stream=df.stream)
             sliced = plc.strings.slice.slice_strings(
@@ -1004,12 +1086,14 @@ class StringFunction(Expr):
                 result = with_mask_from(result, column, df.stream)
                 return Column(result, self.dtype)
 
+            n_value = n_expr.value
+            assert isinstance(n_value, int)
             if self.name is StringFunction.Name.Tail:
-                start = -cast("int", n_expr.value)
+                start = -n_value
                 stop = 2**31 - 1
             else:
                 start = 0
-                stop = cast("int", n_expr.value)
+                stop = n_value
             return Column(
                 plc.strings.slice.slice_strings(
                     column.obj,
@@ -1079,9 +1163,11 @@ class StringFunction(Expr):
             )
         elif self.name is StringFunction.Name.Strptime:
             # TODO: ignores ambiguous
-            format, strict, _, _ = cast(
-                "tuple[str | None, bool, object, object]", self.options
-            )
+            match self.options:
+                case (str() | None as format, bool() as strict, _, _):
+                    pass
+                case _:  # pragma: no cover
+                    raise _unexpected_options(self.name, self.options)
             col = self.children[0].evaluate(df, context=context)
             plc_col = col.obj
             if plc_col.null_count() == plc_col.size():
@@ -1109,8 +1195,11 @@ class StringFunction(Expr):
                         plc_col, 0, stream=df.stream
                     ).to_py(stream=df.stream)
 
-                # See https://github.com/NVIDIA/cudf/issues/20202 for we type ignore
-                format = _infer_datetime_format(first_valid_data)  # type: ignore[arg-type]
+                format = (
+                    _infer_datetime_format(first_valid_data)
+                    if isinstance(first_valid_data, str)
+                    else None
+                )
                 if not format:
                     raise InvalidOperationError(
                         "Unable to infer datetime format from data"
@@ -1144,7 +1233,11 @@ class StringFunction(Expr):
             )
         elif self.name is StringFunction.Name.Replace:
             col_column, col_target, col_repl = columns
-            n, _ = cast("tuple[int, object]", self.options)
+            match self.options:
+                case (int() as n, _):
+                    pass
+                case _:  # pragma: no cover
+                    raise _unexpected_options(self.name, self.options)
             return Column(
                 plc.strings.replace.replace(
                     col_column.obj,
@@ -1165,7 +1258,11 @@ class StringFunction(Expr):
             )
         elif self.name is StringFunction.Name.PadStart:
             (column, width_col) = columns
-            (char,) = cast("tuple[str]", self.options)
+            match self.options:
+                case (str() as char,):
+                    pass
+                case _:  # pragma: no cover
+                    raise _unexpected_options(self.name, self.options)
             # TODO: Maybe accept a string scalar in
             # cudf::strings::pad to avoid DtoH transfer
             # See https://github.com/NVIDIA/cudf/issues/20202
@@ -1185,7 +1282,11 @@ class StringFunction(Expr):
             )
         elif self.name is StringFunction.Name.PadEnd:
             (column, width_col) = columns
-            (char,) = cast("tuple[str]", self.options)
+            match self.options:
+                case (str() as char,):
+                    pass
+                case _:  # pragma: no cover
+                    raise _unexpected_options(self.name, self.options)
             # TODO: Maybe accept a string scalar in
             # cudf::strings::pad to avoid DtoH transfer
             width_py = width_col.obj.to_scalar(stream=df.stream).to_py(stream=df.stream)
