@@ -8,8 +8,10 @@ import dataclasses
 import functools
 import itertools
 import math
+import os
 import statistics
-from collections import defaultdict
+import threading
+from collections import OrderedDict, defaultdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, NamedTuple, overload
 
@@ -1309,6 +1311,54 @@ class ParquetMetadata:
         self.sampled_file_count = sampled_file_count
 
 
+# Results of `_sample_rg_sizes`, keyed by the identity of the sampled files, so
+# that queries over the same files do not read the same row groups again.
+_RG_SIZE_CACHE_MAX_ENTRIES = 1024
+_rg_size_cache: OrderedDict[tuple[Any, ...], dict[str, int]] = OrderedDict()
+_rg_size_cache_lock = threading.Lock()
+
+
+def _file_identity(path: str, size: int | None) -> tuple[Any, ...] | None:
+    """Return a key that changes when the file at ``path`` changes, or None."""
+    if "://" not in path:
+        try:
+            st = os.stat(path)
+        except OSError:
+            return None
+        return (path, st.st_size, st.st_mtime_ns)
+    if size is None:
+        return None
+    return (path, size)
+
+
+def _cached_sample_rg_sizes(
+    metadata: ParquetMetadata,
+    target_cols: list[str],
+    max_row_group_samples: int,
+) -> dict[str, int]:
+    """
+    Return ``_sample_rg_sizes``, reusing the result for files sampled before.
+
+    The result only feeds partitioning estimates, so a stale entry (a remote
+    object rewritten with the same size) costs performance, not correctness.
+    """
+    infos = metadata.cached_parquet_info or []
+    files = tuple(_file_identity(info.path, info.size) for info in infos)
+    if not files or None in files:
+        return _sample_rg_sizes(metadata, target_cols, max_row_group_samples)
+    key = (files, tuple(sorted(target_cols)), max_row_group_samples)
+    with _rg_size_cache_lock:
+        if (sizes := _rg_size_cache.get(key)) is not None:
+            _rg_size_cache.move_to_end(key)
+            return sizes
+    sizes = _sample_rg_sizes(metadata, target_cols, max_row_group_samples)
+    with _rg_size_cache_lock:
+        _rg_size_cache[key] = sizes
+        if len(_rg_size_cache) > _RG_SIZE_CACHE_MAX_ENTRIES:
+            _rg_size_cache.popitem(last=False)
+    return sizes
+
+
 @nvtx_annotate_cudf_polars(message="_sample_rg_sizes")
 def _sample_rg_sizes(
     metadata: ParquetMetadata,
@@ -1442,7 +1492,9 @@ class ParquetSourceInfo:
                 per_file_means[col] = max(footer_mean, decoded_floor)
 
         if sample_cols:
-            rg_sizes = _sample_rg_sizes(metadata, sample_cols, max_row_group_samples)
+            rg_sizes = _cached_sample_rg_sizes(
+                metadata, sample_cols, max_row_group_samples
+            )
             mean_rg_count = (
                 statistics.mean(metadata.num_row_groups_per_file)
                 if metadata.num_row_groups_per_file
