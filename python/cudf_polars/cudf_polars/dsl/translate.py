@@ -10,7 +10,7 @@ import json
 from contextlib import AbstractContextManager, nullcontext
 from functools import singledispatch
 from pathlib import Path
-from typing import TYPE_CHECKING, assert_never
+from typing import TYPE_CHECKING, Literal, assert_never
 
 import polars as pl
 
@@ -777,6 +777,17 @@ def _(node: plrs._ir_nodes.GroupBy, translator: Translator, schema: Schema) -> i
         )
 
 
+def _maintain_order(
+    name: str,
+) -> Literal["none", "left", "right", "left_right", "right_left"]:
+    """Check the row order a join keeps, as polars names it."""
+    match name:
+        case "none" | "left" | "right" | "left_right" | "right_left":
+            return name
+        case _:  # pragma: no cover
+            raise NotImplementedError(f"Unsupported join maintain_order {name!r}")
+
+
 @_translate_ir.register
 def _(node: plrs._ir_nodes.Join, translator: Translator, schema: Schema) -> ir.IR:
     # Join key dtypes are dependent on the schema of the left and
@@ -794,17 +805,24 @@ def _(node: plrs._ir_nodes.Join, translator: Translator, schema: Schema) -> ir.I
             translate_named_expr(translator, n=e, schema=inp_right.schema)
             for e in node.right_on
         ]
-    if isinstance(how := node.options[0], tuple) and how[0] == "AsOf":
-        (
-            _,
-            strategy,
-            tolerance,
-            tolerance_str,
-            left_by,
-            right_by,
-            exact_matches,
-            check_sortedness,
-        ) = how
+    how = node.options[0]
+    _, nulls_equal, zlice, suffix, coalesce, maintain_order_name = node.options
+    maintain_order = _maintain_order(maintain_order_name)
+    if isinstance(how, tuple) and how[0] == "AsOf":
+        match how:
+            case (
+                _,
+                str() as strategy,
+                tolerance,
+                str() | None as tolerance_str,
+                list() | None as left_by_columns,
+                list() | None as right_by_columns,
+                bool() as exact_matches,
+                bool() as check_sortedness,
+            ):
+                pass
+            case _:  # pragma: no cover
+                raise AssertionError(f"Unexpected as-of join options: {how!r}")
         if (
             strategy != "backward"
             or tolerance is not None
@@ -817,8 +835,8 @@ def _(node: plrs._ir_nodes.Join, translator: Translator, schema: Schema) -> ir.I
             )
         if len(left_on) != 1 or len(right_on) != 1:  # pragma: no cover
             raise NotImplementedError("As-of joins require one ordered key per side")
-        left_by = tuple(left_by or ())
-        right_by = tuple(right_by or ())
+        left_by = tuple(left_by_columns or ())
+        right_by = tuple(right_by_columns or ())
         if len(left_by) != len(right_by):  # pragma: no cover
             raise NotImplementedError("As-of grouping keys must match on both sides")
         if not all(
@@ -839,7 +857,6 @@ def _(node: plrs._ir_nodes.Join, translator: Translator, schema: Schema) -> ir.I
             for left_name, right_name in zip(left_by, right_by, strict=True)
         ):
             raise NotImplementedError("Unsupported as-of grouping key dtype")
-        _, _, zlice, suffix, coalesce, _maintain_order = node.options
         return ir.AsofJoin(
             schema,
             left_on[0],
@@ -854,74 +871,74 @@ def _(node: plrs._ir_nodes.Join, translator: Translator, schema: Schema) -> ir.I
     if _contains_categorical_key(left_on) or _contains_categorical_key(right_on):
         raise NotImplementedError("Joining on Categorical/Enum keys is not supported")
 
-    if how in {
-        "Inner",
-        "Left",
-        "Right",
-        "Full",
-        "Cross",
-        "Semi",
-        "Anti",
-    }:
-        if how != "Cross" and not left_on:  # pragma: no cover; polars 2.0 only
-            raise NotImplementedError(
-                "Joins without keys carry a predicate that polars does not expose"
-            )
-        return ir.Join(
-            schema,
-            left_on,
-            right_on,
-            node.options,
-            None,
-            inp_left,
-            inp_right,
-        )
-    elif len(how) == 2 and how[1] == "cross_and_filter":
-        return _translate_cross_and_filter(
-            node, translator, schema, inp_left, inp_right, left_on, right_on
-        )
-    elif len(how) == 2 and how[1] == "fused_predicate":
-        return _translate_fused_predicate(
-            node, translator, schema, inp_left, inp_right, left_on, right_on
-        )
-    else:
-        if how[0] != "IEJoin":  # pragma: no cover
-            raise NotImplementedError(f"Unsupported join type {how}")
-        _, op1, op2 = how
-        if op2 is None:
-            ops = [op1]
-        else:
-            ops = [op1, op2]
-
-        dtype = DataType(pl.datatypes.Boolean())
-        predicate = functools.reduce(
-            functools.partial(
-                expr.BinOp, dtype, plc.binaryop.BinaryOperator.LOGICAL_AND
-            ),
-            (
-                expr.BinOp(
-                    dtype,
-                    expr.BinOp._MAPPING[op],
-                    insert_colrefs(
-                        left_ne.value,
-                        table_ref=plc.expressions.TableReference.LEFT,
-                        name_to_index={
-                            name: i for i, name in enumerate(inp_left.schema)
-                        },
-                    ),
-                    insert_colrefs(
-                        right_ne.value,
-                        table_ref=plc.expressions.TableReference.RIGHT,
-                        name_to_index={
-                            name: i for i, name in enumerate(inp_right.schema)
-                        },
-                    ),
+    match how:
+        case "Inner" | "Left" | "Right" | "Full" | "Cross" | "Semi" | "Anti":
+            if how != "Cross" and not left_on:  # pragma: no cover; polars 2.0 only
+                raise NotImplementedError(
+                    "Joins without keys carry a predicate that polars does not expose"
                 )
-                for op, left_ne, right_ne in zip(ops, left_on, right_on, strict=True)
-            ),
-        )
+            return ir.Join(
+                schema,
+                left_on,
+                right_on,
+                (how, nulls_equal, zlice, suffix, coalesce, maintain_order),
+                None,
+                inp_left,
+                inp_right,
+            )
+        case (_, "cross_and_filter"):
+            return _translate_cross_and_filter(
+                node, translator, schema, inp_left, inp_right, left_on, right_on
+            )
+        case (_, "fused_predicate"):
+            return _translate_fused_predicate(
+                node, translator, schema, inp_left, inp_right, left_on, right_on
+            )
+        case (
+            "IEJoin",
+            plrs._expr_nodes.Operator() as op1,
+            plrs._expr_nodes.Operator() | None as op2,
+        ):
+            ops = [op1] if op2 is None else [op1, op2]
+            dtype = DataType(pl.datatypes.Boolean())
+            predicate = functools.reduce(
+                functools.partial(
+                    expr.BinOp, dtype, plc.binaryop.BinaryOperator.LOGICAL_AND
+                ),
+                (
+                    expr.BinOp(
+                        dtype,
+                        expr.BinOp._MAPPING[op],
+                        insert_colrefs(
+                            left_ne.value,
+                            table_ref=plc.expressions.TableReference.LEFT,
+                            name_to_index={
+                                name: i for i, name in enumerate(inp_left.schema)
+                            },
+                        ),
+                        insert_colrefs(
+                            right_ne.value,
+                            table_ref=plc.expressions.TableReference.RIGHT,
+                            name_to_index={
+                                name: i for i, name in enumerate(inp_right.schema)
+                            },
+                        ),
+                    )
+                    for op, left_ne, right_ne in zip(
+                        ops, left_on, right_on, strict=True
+                    )
+                ),
+            )
 
-        return ir.ConditionalJoin(schema, predicate, node.options, inp_left, inp_right)
+            return ir.ConditionalJoin(
+                schema,
+                predicate,
+                (None, nulls_equal, zlice, suffix, coalesce, maintain_order),
+                inp_left,
+                inp_right,
+            )
+        case _:  # pragma: no cover
+            raise NotImplementedError(f"Unsupported join type {how}")
 
 
 def _translate_cross_and_filter(
@@ -942,7 +959,8 @@ def _translate_cross_and_filter(
     Left and Right joins need outer join semantics and fall back to the CPU, see
     https://github.com/NVIDIA/cudf/issues/24693.
     """
-    how, nulls_equal, zlice, suffix, coalesce, maintain_order = node.options
+    how, nulls_equal, zlice, suffix, coalesce, maintain_order_name = node.options
+    maintain_order = _maintain_order(maintain_order_name)
     if how[0] != "Cross":
         raise NotImplementedError(f"Unsupported join type {how}")
     if zlice is not None:  # pragma: no cover
@@ -987,7 +1005,8 @@ def _translate_fused_predicate(
     join the predicate is evaluated while matching rows, so rows it rejects are
     never materialized.
     """
-    how, nulls_equal, zlice, suffix, coalesce, maintain_order = node.options
+    how, nulls_equal, zlice, suffix, coalesce, maintain_order_name = node.options
+    maintain_order = _maintain_order(maintain_order_name)
     if (
         how[0] != "Inner"
     ):  # pragma: no cover; polars only fuses a predicate into an inner join
@@ -1066,9 +1085,9 @@ def _(
 
 @_translate_ir.register
 def _(node: plrs._ir_nodes.Distinct, translator: Translator, schema: Schema) -> ir.IR:
-    (keep, subset, maintain_order, zlice) = node.options
-    keep = ir.Distinct._KEEP_MAP[keep]
-    subset = frozenset(subset) if subset is not None else None
+    keep_name, subset_names, maintain_order, zlice = node.options
+    keep = ir.Distinct._KEEP_MAP[keep_name]
+    subset = frozenset(subset_names) if subset_names is not None else None
     inp = translator.translate_ir(n=node.input)
     keys = inp.schema if subset is None else subset
     if any(_contains_dtype(inp.schema[name].polars_type, (pl.Array,)) for name in keys):
@@ -1952,8 +1971,8 @@ def _translate_rolling(
         return expr.RollingWindow(
             named_agg.value.dtype,
             orderby_dtype,
-            node.offset,
-            node.period,
+            Duration(node.offset),
+            Duration(node.period),
             closed_window,
             orderby,
             named_agg.value,
@@ -1962,8 +1981,8 @@ def _translate_rolling(
         expr.Col(a.value.dtype, a.name): expr.RollingWindow(
             a.value.dtype,
             orderby_dtype,
-            node.offset,
-            node.period,
+            Duration(node.offset),
+            Duration(node.period),
             closed_window,
             orderby,
             a.value,
