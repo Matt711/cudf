@@ -22,8 +22,6 @@ if TYPE_CHECKING:
         GenericTransformer,
         NodeT,
         StateT_co,
-        U_contra,
-        V_co,
     )
 
 
@@ -150,14 +148,27 @@ def reuse_if_unchanged(
     return node.reconstruct(new_children)
 
 
-def make_recursive(
-    fn: Callable[[U_contra, GenericTransformer[U_contra, V_co, StateT_co]], V_co],
+class _Recursive[U: Hashable, V, S]:
+    """Non-caching recursive visitor, see :func:`make_recursive`."""
+
+    def __init__(
+        self,
+        fn: Callable[[U, GenericTransformer[U, V, S]], V],
+        state: S,
+    ) -> None:
+        self.fn = fn
+        self.state = state
+
+    def __call__(self, value: U) -> V:
+        """Apply the function to a value."""
+        return self.fn(value, self)
+
+
+def make_recursive[U: Hashable, V, S](
+    fn: Callable[[U, GenericTransformer[U, V, S]], V],
     *,
-    # make_recursive is a type constructor with covariant state parameter
-    # not a normal function for which the parameter would be contravariant
-    # hence the type ignore
-    state: StateT_co,  # type: ignore[misc]
-) -> GenericTransformer[U_contra, V_co, StateT_co]:
+    state: S,
+) -> GenericTransformer[U, V, S]:
     """
     No-op wrapper for recursive visitors.
 
@@ -189,12 +200,7 @@ def make_recursive(
     --------
     CachingVisitor
     """
-
-    def rec(node: U_contra) -> V_co:
-        return fn(node, rec)  # type: ignore[arg-type]
-
-    rec.state = state  # type: ignore[attr-defined]
-    return rec  # type: ignore[return-value]
+    return _Recursive(fn, state)
 
 
 class CachingVisitor[U: Hashable, V, S]:

@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from functools import cache
-from typing import TYPE_CHECKING, Literal, assert_never, cast
+from typing import TYPE_CHECKING, Literal, assert_never
 
 import polars as pl
 
@@ -101,31 +101,36 @@ def _dtype_to_header(dtype: PolarsDataType) -> DataTypeHeader:
     if isinstance(dtype, pl.Duration):
         return {"kind": "duration", "time_unit": dtype.time_unit}
     if isinstance(dtype, pl.List):
-        # isinstance narrows dtype to pl.List, but .inner returns DataTypeClass | DataType
         return {
             "kind": "list",
-            "inner": _dtype_to_header(cast("pl.DataType", dtype.inner)),
+            "inner": _dtype_to_header(dtype.inner),
         }
     if isinstance(dtype, pl.Array):
-        # isinstance narrows dtype to pl.Array, but .inner returns DataTypeClass | DataType
         return {
             "kind": "array",
-            "inner": _dtype_to_header(cast("pl.DataType", dtype.inner)),
+            "inner": _dtype_to_header(dtype.inner),
             "width": dtype.size,
         }
     if isinstance(dtype, pl.Struct):
-        # isinstance narrows dtype to pl.Struct, but field.dtype returns DataTypeClass | DataType
         return {
             "kind": "struct",
             "fields": [
                 {
                     "name": f.name,
-                    "dtype": _dtype_to_header(cast("pl.DataType", f.dtype)),
+                    "dtype": _dtype_to_header(f.dtype),
                 }
                 for f in dtype.fields
             ],
         }
     raise NotImplementedError(f"Unsupported dtype {dtype!r}")
+
+
+def _time_unit(unit: str) -> Literal["ns", "us", "ms"]:
+    match unit:
+        case "ns" | "us" | "ms":
+            return unit
+        case _:
+            raise NotImplementedError(f"Unknown time unit: {unit}")
 
 
 def _dtype_from_header(header: DataTypeHeader) -> pl.DataType:
@@ -139,13 +144,11 @@ def _dtype_from_header(header: DataTypeHeader) -> pl.DataType:
         return pl.Decimal(header["precision"], header["scale"])
     if header["kind"] == "datetime":
         return pl.Datetime(
-            time_unit=cast("Literal['ns', 'us', 'ms']", header["time_unit"]),
+            time_unit=_time_unit(header["time_unit"]),
             time_zone=header["time_zone"],
         )
     if header["kind"] == "duration":
-        return pl.Duration(
-            time_unit=cast("Literal['ns', 'us', 'ms']", header["time_unit"])
-        )
+        return pl.Duration(time_unit=_time_unit(header["time_unit"]))
     if header["kind"] == "list":
         return pl.List(_dtype_from_header(header["inner"]))
     if header["kind"] == "array":
@@ -274,10 +277,9 @@ class DataType:
     def __init__(self, polars_dtype: PolarsDataType) -> None:
         # Convert DataTypeClass to DataType instance if needed
         # polars allows both pl.Int64 (class) and pl.Int64() (instance)
-        if isinstance(polars_dtype, type):
-            polars_dtype = polars_dtype()
-        # After conversion, it's guaranteed to be a DataType instance
-        self.polars_type = cast("pl.DataType", polars_dtype)
+        self.polars_type = (
+            polars_dtype if isinstance(polars_dtype, pl.DataType) else polars_dtype()
+        )
         self.plc_type = _from_polars(self.polars_type)
 
     @property
@@ -294,11 +296,9 @@ class DataType:
         """The children types of this DataType."""
         # Type checker doesn't narrow polars_type through plc_type.id() checks
         if self.plc_type.id() == plc.TypeId.STRUCT:
-            # field.dtype returns DataTypeClass | DataType, need to cast to DataType
-            return [
-                DataType(cast("pl.DataType", field.dtype))
-                for field in cast("pl.Struct", self.polars_type).fields
-            ]
+            struct = self.polars_type
+            assert isinstance(struct, pl.Struct)
+            return [DataType(field.dtype) for field in struct.fields]
         elif self.plc_type.id() == plc.TypeId.LIST:
             dtype = self.polars_type
             assert isinstance(dtype, (pl.List, pl.Array))

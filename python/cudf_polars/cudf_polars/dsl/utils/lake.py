@@ -7,7 +7,7 @@ from __future__ import annotations
 import dataclasses
 import itertools
 from types import MappingProxyType
-from typing import TYPE_CHECKING, ClassVar, Literal, cast
+from typing import TYPE_CHECKING, ClassVar, Literal
 
 import polars as pl
 
@@ -580,12 +580,12 @@ def read_lake_files(
         # The values are per file, so every row of each file must be read.
         # TODO: https://github.com/NVIDIA/cudf/issues/25120. Ensure that predicate
         # pushdown is still applied when the predicate is on a removed column.
-        fallback_values = {
-            key: lake_options.partition_values[cast("int", key)].slice(
-                start, stop - start
-            )
+        fallback_values: dict[_ColumnKey, pl.Series] = {
+            key: lake_options.partition_values[key].slice(start, stop - start)
             for key in wanted
-            if key not in present and key in lake_options.partition_values
+            if isinstance(key, int)
+            and key not in present
+            and key in lake_options.partition_values
         }
         filters = None
         if predicate is not None:
@@ -963,10 +963,9 @@ def _cast_to_table_type(
         if mapping is None:
             file_fields = [None] * len(children)
             incoming_keys = [field_name for field_name, _ in children]
-            target_fields = [
-                (field.name, None)
-                for field in cast("pl.Struct", target.polars_type).fields
-            ]
+            struct = target.polars_type
+            assert isinstance(struct, pl.Struct)
+            target_fields = [(field.name, None) for field in struct.fields]
         else:
             (_, file_fields), iceberg_column = mapping
             incoming_keys = [field_id for field_id, _ in file_fields]
@@ -1197,7 +1196,7 @@ def _read_group(
         ).columns()
 
     file_field_ids = dict(zip(footer.keys, footer.field_ids, strict=True))
-    iceberg_columns = {
+    iceberg_columns: dict[_ColumnKey, IcebergColumn] = {
         column.physical_id: column for column in lake_options.columns or ()
     }
     frame_columns = []
@@ -1210,19 +1209,20 @@ def _read_group(
                 column,
                 children,
                 dtype,
-                None
-                if field_ids is None
-                else (field_ids, iceberg_columns[cast("int", key)]),
+                None if field_ids is None else (field_ids, iceberg_columns[key]),
                 stream=stream,
             )
             frame_columns.append(Column(obj, name=name, dtype=dtype))
         elif (
-            by_field_id and key in lake_options.partition_errors and key not in present
+            by_field_id
+            and isinstance(key, int)
+            and key in lake_options.partition_errors
+            and key not in present
         ):
             raise pl.exceptions.ComputeError(
                 "failed to resolve Iceberg column mapping: "
                 "error loading identity transform value from metadata for "
-                f"missing field: {lake_options.partition_errors[cast('int', key)]}"
+                f"missing field: {lake_options.partition_errors[key]}"
             )
         elif key in fallback_values:
             (obj,) = plc.filling.repeat(
@@ -1237,8 +1237,8 @@ def _read_group(
             )
         else:
             default = (
-                lake_options.initial_defaults.get(cast("int", key))
-                if by_field_id
+                lake_options.initial_defaults.get(key)
+                if by_field_id and isinstance(key, int)
                 else None
             )
             if default is None:

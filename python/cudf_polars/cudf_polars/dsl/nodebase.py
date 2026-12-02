@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
-from typing import TYPE_CHECKING, ClassVar, Protocol, cast
+from typing import TYPE_CHECKING, ClassVar, Protocol
 
 from cudf_polars.dsl.traversal import traversal
 
@@ -174,8 +174,10 @@ class Node[T: NodeLike]:
         try:
             return self._stable_plan_id
         except AttributeError:
-            ids = tuple(
-                node.get_stable_id() for node in traversal([cast("NodeLike", self)])
+            # Same order as traversal([self]), which self does not type check as.
+            ids = (
+                self.get_stable_id(),
+                *(node.get_stable_id() for node in traversal(self.children[::-1])),
             )
             self._stable_plan_id = uuid.uuid5(uuid.NAMESPACE_URL, str(ids))
             return self._stable_plan_id

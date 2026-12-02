@@ -475,23 +475,18 @@ class Column:
                     f"Unsupported casting from {self.dtype.id()} to {dtype.id()}."
                 )
 
-        type_checker: Callable[[plc.Column, Stream], plc.Column]
         type_caster: Callable[[plc.Column, plc.DataType, Stream], plc.Column]
         if plc.traits.is_floating_point(dtype):
-            type_checker = is_float
+            castable = is_float(self.obj, stream=stream)
             type_caster = to_floats
         elif plc.traits.is_integral_not_bool(dtype):
-            # is_integer has a second optional int_type: plc.DataType | None = None argument
-            # we do not use
-            # unused-ignore for if RMM is missing
-            type_checker = is_integer  # type: ignore[assignment,unused-ignore]
+            castable = is_integer(self.obj, stream=stream)
             type_caster = to_integers
         else:
             raise InvalidOperationError(
                 f"Unsupported casting from {self.dtype.id()} to {dtype.id()}."
             )
 
-        castable = type_checker(self.obj, stream=stream)  # type: ignore[call-arg,unused-ignore]
         if not plc.reduce.reduce(
             castable,
             plc.aggregation.all(),
@@ -620,18 +615,16 @@ class Column:
         -------
         Number of NaN values in the column.
         """
-        result: int
         if self.size > 0 and plc.traits.is_floating_point(self.obj.type()):
-            # See https://github.com/NVIDIA/cudf/issues/20202 for we type ignore
-            result = plc.reduce.reduce(  # type: ignore[assignment]
+            result = plc.reduce.reduce(
                 plc.unary.is_nan(self.obj, stream=stream),
                 plc.aggregation.sum(),
                 plc.types.SIZE_TYPE,
                 stream=stream,
             ).to_py(stream=stream)
-        else:
-            result = 0
-        return result
+            assert isinstance(result, int)
+            return result
+        return 0
 
     @property
     def size(self) -> int:

@@ -562,6 +562,13 @@ class Agg(Expr):
         return self.op(child.evaluate(df, context=context), stream=df.stream)
 
 
+def _scalar_float(scalar: plc.Scalar, stream: Stream) -> float:
+    """Return a non-null floating point scalar as a Python float."""
+    value = scalar.to_py(stream=stream)
+    assert isinstance(value, float)
+    return value
+
+
 class Skew(Expr):
     """Sample skewness of a column."""
 
@@ -594,9 +601,10 @@ class Skew(Expr):
         Could be done in a single pass with https://www.osti.gov/servlets/purl/1028931
         and in a single kernel with https://github.com/NVIDIA/cudf/pull/23621.
         """
-        mean = plc.reduce.reduce(
-            column, plc.aggregation.mean(), plc_type, stream=stream
-        ).to_py(stream=stream)
+        mean = _scalar_float(
+            plc.reduce.reduce(column, plc.aggregation.mean(), plc_type, stream=stream),
+            stream,
+        )
         table = plc.Table([column])
         dev = plc.expressions.Operation(
             plc.expressions.ASTOperator.SUB,
@@ -608,14 +616,16 @@ class Skew(Expr):
         dev3 = plc.expressions.Operation(mul, dev2, dev)
         d2 = plc.transform.compute_column(table, dev2, stream=stream)
         d3 = plc.transform.compute_column(table, dev3, stream=stream)
-        return (  # type: ignore[return-value]
+        return (
             mean,
-            plc.reduce.reduce(
-                d2, plc.aggregation.mean(), plc_type, stream=stream
-            ).to_py(stream=stream),
-            plc.reduce.reduce(
-                d3, plc.aggregation.mean(), plc_type, stream=stream
-            ).to_py(stream=stream),
+            _scalar_float(
+                plc.reduce.reduce(d2, plc.aggregation.mean(), plc_type, stream=stream),
+                stream,
+            ),
+            _scalar_float(
+                plc.reduce.reduce(d3, plc.aggregation.mean(), plc_type, stream=stream),
+                stream,
+            ),
         )
 
     @staticmethod
@@ -713,9 +723,10 @@ class Kurtosis(Expr):
         Could be done in a single pass with https://www.osti.gov/servlets/purl/1028931
         and in a single kernel with https://github.com/NVIDIA/cudf/pull/23621.
         """
-        mean = plc.reduce.reduce(
-            column, plc.aggregation.mean(), plc_type, stream=stream
-        ).to_py(stream=stream)
+        mean = _scalar_float(
+            plc.reduce.reduce(column, plc.aggregation.mean(), plc_type, stream=stream),
+            stream,
+        )
         table = plc.Table([column])
         dev = plc.expressions.Operation(
             plc.expressions.ASTOperator.SUB,
@@ -727,14 +738,16 @@ class Kurtosis(Expr):
         dev4 = plc.expressions.Operation(mul, dev2, dev2)
         d2 = plc.transform.compute_column(table, dev2, stream=stream)
         d4 = plc.transform.compute_column(table, dev4, stream=stream)
-        return (  # type: ignore[return-value]
+        return (
             mean,
-            plc.reduce.reduce(
-                d2, plc.aggregation.mean(), plc_type, stream=stream
-            ).to_py(stream=stream),
-            plc.reduce.reduce(
-                d4, plc.aggregation.mean(), plc_type, stream=stream
-            ).to_py(stream=stream),
+            _scalar_float(
+                plc.reduce.reduce(d2, plc.aggregation.mean(), plc_type, stream=stream),
+                stream,
+            ),
+            _scalar_float(
+                plc.reduce.reduce(d4, plc.aggregation.mean(), plc_type, stream=stream),
+                stream,
+            ),
         )
 
     @staticmethod

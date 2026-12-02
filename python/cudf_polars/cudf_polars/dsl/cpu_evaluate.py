@@ -32,6 +32,8 @@ from cudf_polars.utils.config import RankLocalCPUComputeMode
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from polars._typing import UniqueKeepStrategy
+
     from cudf_polars.dsl.ir import IR, IRExecutionContext
     from cudf_polars.typing import Schema
 
@@ -373,16 +375,24 @@ def _(node: ir.Sort) -> _CpuPlan:
     return plan
 
 
+# The Polars name of each keep option, the inverse of Distinct._KEEP_MAP.
+_POLARS_KEEP: dict[plc.stream_compaction.DuplicateKeepOption, UniqueKeepStrategy] = {
+    plc.stream_compaction.DuplicateKeepOption.KEEP_FIRST: "first",
+    plc.stream_compaction.DuplicateKeepOption.KEEP_LAST: "last",
+    plc.stream_compaction.DuplicateKeepOption.KEEP_NONE: "none",
+    plc.stream_compaction.DuplicateKeepOption.KEEP_ANY: "any",
+}
+
+
 @_cpu_plan.register
 def _(node: ir.Distinct) -> _CpuPlan:
     subset = None if node.subset is None else sorted(node.subset)
-    # The Polars name of the keep option, the inverse of Distinct._KEEP_MAP.
-    keep = {option: name for name, option in ir.Distinct._KEEP_MAP.items()}[node.keep]
+    keep = _POLARS_KEEP[node.keep]
     stable = node.stable
     zlice = node.zlice
 
     def plan(df: pl.LazyFrame) -> pl.LazyFrame:
-        result = df.unique(subset=subset, keep=keep, maintain_order=stable)  # type: ignore[arg-type]
+        result = df.unique(subset=subset, keep=keep, maintain_order=stable)
         return result if zlice is None else result.slice(*zlice)
 
     return plan

@@ -23,7 +23,6 @@ if TYPE_CHECKING:
 
     import cudf_polars.containers
     from cudf_polars.dsl import ir
-    from cudf_polars.dsl.ir import IRExecutionContext
 
     class _NvtxAnnotation(Protocol):
         """An NVTX range, usable as a decorator or a context manager."""
@@ -61,7 +60,11 @@ def log_do_evaluate[IRType: ir.IR, **P](
     ) -> (
         cudf_polars.containers.DataFrame
     ):  # pragma: no cover; requires cudf_polars_quent
-        ir_execution_context: IRExecutionContext = kwargs["context"]  # type: ignore[assignment]
+        from cudf_polars.containers import DataFrame
+        from cudf_polars.dsl.ir import IRExecutionContext
+
+        ir_execution_context = kwargs["context"]
+        assert isinstance(ir_execution_context, IRExecutionContext)
         if (
             quent_state := ir_execution_context.actor_bound_quent_ir_execution_state
         ) is None:
@@ -71,9 +74,12 @@ def log_do_evaluate[IRType: ir.IR, **P](
 
         # By convention, all non-dataframe arguments (non-child) come first.
         # Anything remaining is a dataframe, except for 'context' kwarg.
-        frames: list[cudf_polars.containers.DataFrame] = (
+        frames: list[DataFrame] = []
+        for frame in (
             list(args) + [value for key, value in kwargs.items() if key != "context"]
-        )[cls._n_non_child_args :]  # type: ignore[assignment]
+        )[cls._n_non_child_args :]:
+            assert isinstance(frame, DataFrame)
+            frames.append(frame)
         quent_evaluate_id = _quent.now_v7()
         runtime = quent_state.query_worker_state.runtime
         runtime.emit_evaluate_begin(
