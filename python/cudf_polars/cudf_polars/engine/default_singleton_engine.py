@@ -23,7 +23,7 @@ from cudf_polars.engine.core import (
 from cudf_polars.engine.spmd import SPMDEngine
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
     from rapidsmpf.communicator.communicator import Communicator
     from rapidsmpf.config import Options
@@ -257,7 +257,7 @@ class DefaultSingletonEngine(SPMDEngine):
         comm: Communicator | None = None,
         rapidsmpf_options: Options | None = None,
         executor_options: dict[str, object] | None = None,
-        engine_options: dict[str, object] | None = None,
+        engine_options: Mapping[str, object] | None = None,
     ) -> None:
         super().__init__(
             comm=comm,

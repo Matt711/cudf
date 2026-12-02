@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import pytest
 
 import polars as pl
@@ -15,6 +17,9 @@ from cudf_polars.dsl import expr
 from cudf_polars.dsl.expressions.base import ExecutionContext
 from cudf_polars.dsl.ir import DataFrameScan, Join
 from cudf_polars.dsl.to_ast import JoinPredicate, split_join_predicate
+
+if TYPE_CHECKING:
+    from typing import Literal
 
 I32 = DataType(pl.Int32())
 I64 = DataType(pl.Int64())
@@ -35,7 +40,10 @@ def make_scan(dtype: DataType, *names: str) -> DataFrameScan:
     return DataFrameScan(dict.fromkeys(names, dtype), frame._df, None)
 
 
-def make_join(how: str, predicate: JoinPredicate | None) -> Join:
+def make_join(
+    how: Literal["Inner", "Left", "Right", "Full", "Semi", "Anti", "Cross"],
+    predicate: JoinPredicate | None,
+) -> Join:
     left = make_scan(I32, "k", "a")
     right = make_scan(I64, "k", "b")
     key = (expr.NamedExpr("k", expr.Col(I32, "k")),)

@@ -8,7 +8,6 @@ from __future__ import annotations
 from collections.abc import Hashable, Iterator, MutableMapping, Sized
 from typing import (
     TYPE_CHECKING,
-    Any,
     Literal,
     NewType,
     Protocol,
@@ -154,7 +153,7 @@ type CollectKwargs = dict[OptimizationArgs, bool | pl.QueryOptFlags]
 U_contra = TypeVar("U_contra", bound=Hashable, contravariant=True)
 V_co = TypeVar("V_co", covariant=True)
 StateT_co = TypeVar("StateT_co", covariant=True)
-NodeT = TypeVar("NodeT", bound="nodebase.Node[Any]")
+NodeT = TypeVar("NodeT", bound="nodebase.NodeLike")
 ItemT_co = TypeVar("ItemT_co", covariant=True)
 
 

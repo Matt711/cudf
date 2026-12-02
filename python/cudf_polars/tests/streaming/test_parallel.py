@@ -152,7 +152,8 @@ def test_optimize_removes_cache_nodes() -> None:
 
     assert isinstance(optimized, Join)
     assert optimized.children[0] is optimized.children[1]
-    assert not any(isinstance(node, Cache) for node in traversal([optimized]))
+    roots: list[IR] = [optimized]
+    assert not any(isinstance(node, Cache) for node in traversal(roots))
 
 
 @pytest.mark.parametrize(

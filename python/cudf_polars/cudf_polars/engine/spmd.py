@@ -82,7 +82,7 @@ from cudf_polars.utils.config import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
     from torch.distributed import ProcessGroup
 
@@ -614,7 +614,7 @@ class SPMDEngine(StreamingEngine):
         comm: Communicator | None = None,
         rapidsmpf_options: Options | None = None,
         executor_options: dict[str, object] | None = None,
-        engine_options: dict[str, object] | None = None,
+        engine_options: Mapping[str, object] | None = None,
     ) -> None:
         _check_engine_gpu_is_first()
         executor_options = resolve_kvikio_executor_options(executor_options or {})
@@ -1051,7 +1051,7 @@ class SPMDEngine(StreamingEngine):
         *,
         rapidsmpf_options: Options | None = None,
         executor_options: dict[str, object] | None = None,
-        engine_options: dict[str, object] | None = None,
+        engine_options: Mapping[str, object] | None = None,
     ) -> None:
         """
         Reset the engine; see :meth:`StreamingEngine._reset` for the contract.

@@ -5,9 +5,7 @@
 
 from __future__ import annotations
 
-from typing import Any
-
-PARAMETERS: dict[str, dict[str, dict[str, dict[str, Any]]]] = {
+PARAMETERS: dict[str, dict[str, dict[str, dict[str, object]]]] = {
     "scale_factors": {
         "1": {
             "1": {

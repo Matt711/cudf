@@ -7,7 +7,7 @@ from __future__ import annotations
 import dataclasses
 import operator
 from functools import reduce
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import polars as pl
 
@@ -333,7 +333,14 @@ def _(
 ) -> tuple[IR, MutableMapping[IR, PartitionInfo]]:
     if ir.name == "hint_sorted":
         child, partition_info = rec(ir.children[0])
-        new_node = HintSorted(ir.schema, ir.options, child)
+        new_node = HintSorted(
+            ir.schema,
+            cast(
+                "tuple[tuple[str, ...], tuple[bool, ...], tuple[bool, ...]]",
+                ir.options,
+            ),
+            child,
+        )
         partition_info[new_node] = partition_info[child]
         return new_node, partition_info
 

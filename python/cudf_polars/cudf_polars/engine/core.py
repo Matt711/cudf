@@ -51,7 +51,7 @@ from cudf_polars.streaming.utils import _concat
 from cudf_polars.utils.config import RankLocalCPUComputeMode, get_total_device_memory
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, MutableMapping
+    from collections.abc import Callable, Mapping, MutableMapping
     from concurrent.futures import Executor, ThreadPoolExecutor
     from pathlib import Path
 
@@ -347,7 +347,7 @@ class StreamingEngine(pl.GPUEngine):
         *,
         nranks: int,
         executor_options: dict[str, object],
-        engine_options: dict[str, object],
+        engine_options: Mapping[str, object],
         exit_stack: contextlib.ExitStack | None = None,
     ):
         # Refuse to construct if a ``DefaultSingletonEngine`` is alive
@@ -497,7 +497,7 @@ class StreamingEngine(pl.GPUEngine):
         *,
         rapidsmpf_options: Options | None = None,
         executor_options: dict[str, object] | None = None,
-        engine_options: dict[str, object] | None = None,
+        engine_options: Mapping[str, object] | None = None,
     ) -> None:
         """
         Reset the engine with new options, keeping cluster resources alive.
@@ -767,7 +767,7 @@ _RESERVED_ENGINE_KEYS: frozenset[str] = frozenset({"memory_resource", "executor"
 
 def check_reserved_keys(
     executor_options: dict[str, object],
-    engine_options: dict[str, object],
+    engine_options: Mapping[str, object],
 ) -> None:
     """
     Raise :exc:`TypeError` if any reserved keys are present in the option dicts.

@@ -28,7 +28,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast
+from typing import TYPE_CHECKING, Literal, TypeVar, cast
 
 import kvikio
 import kvikio.defaults
@@ -1598,7 +1598,7 @@ class ConfigOptions[ExecutorType: (StreamingExecutor, InMemoryExecutor)]:
     memory_resource_config: MemoryResourceConfig | None = None
 
     @staticmethod
-    def dict_factory(items: list[tuple[str, object]]) -> dict[str, Any]:
+    def dict_factory(items: list[tuple[str, object]]) -> dict[str, object]:
         """
         ``dict_factory`` for :func:`dataclasses.asdict`.
 

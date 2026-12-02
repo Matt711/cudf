@@ -10,7 +10,7 @@ import dataclasses
 import json
 import os
 import textwrap
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Literal, TypedDict, cast
 
 import kvikio
 
@@ -88,6 +88,16 @@ def _opt[T](
         default_factory=_default,
         metadata={"category": category, "env_var": env_var, "coerce": coerce},
     )
+
+
+class EngineOptions(TypedDict, total=False):
+    """The keyword arguments for ``pl.GPUEngine`` that come from the engine fields."""
+
+    raise_on_fail: bool
+    parquet_options: dict[str, object] | ParquetOptions
+    memory_resource_config: MemoryResourceConfig
+    hardware_binding: HardwareBindingPolicy
+    allow_gpu_sharing: bool
 
 
 def _category_opts(
@@ -511,7 +521,7 @@ class StreamingOptions:
         """
         return _category_opts(self, "executor")
 
-    def to_engine_options(self) -> dict[str, Any]:
+    def to_engine_options(self) -> EngineOptions:
         """
         Build a ``pl.GPUEngine`` kwargs dict from the engine fields.
 
@@ -519,7 +529,7 @@ class StreamingOptions:
         ``ConfigOptions.from_polars_engine`` handles environment variables for
         any omitted fields.
         """
-        return _category_opts(self, "engine")
+        return cast("EngineOptions", _category_opts(self, "engine"))
 
     def to_dict(self) -> dict[str, object]:
         """

@@ -649,7 +649,7 @@ async def empty_node(
         )
 
         # Evaluate the IR node to create an empty DataFrame
-        df: DataFrame = ir.do_evaluate(*ir._non_child_args, context=ir_context)
+        df: DataFrame = ir.do_evaluate(ir.schema, context=ir_context)
 
         # Return the output chunk (empty but with correct schema)
         chunk = TableChunk.from_pylibcudf_table(

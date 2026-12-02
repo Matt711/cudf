@@ -954,7 +954,9 @@ class RunConfig:
                 config_options, dict_factory=ConfigOptions.dict_factory
             )
             # discard unserializable / unnecessary UUIDs
-            config_dict["executor"].pop("quent_context", None)
+            cast("dict[str, object]", config_dict["executor"]).pop(
+                "quent_context", None
+            )
             extra: dict[str, Mapping[str, object]] = {"config_options": config_dict}
 
             if isinstance(engine, StreamingEngine):

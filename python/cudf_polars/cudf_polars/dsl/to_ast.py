@@ -658,7 +658,9 @@ def _emulate_decimal_comparison(node: expr.BinOp) -> expr.Expr | None:
                 return expr.Literal(float64, None)
             # The default context rounds to 28 digits, fewer than a decimal has.
             with localcontext(prec=2 * _MAX_DECIMAL_DIGITS):
-                return expr.Literal(float64, float(operand.value.scaleb(scale)))
+                return expr.Literal(
+                    float64, float(cast("Decimal", operand.value).scaleb(scale))
+                )
         value = (
             operand.children[0]
             if _is_float_to_decimal_cast(operand)

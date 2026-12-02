@@ -829,7 +829,10 @@ def test_parquet_options_default_dict_factory() -> None:
         pl.GPUEngine(executor="streaming", parquet_options=parquet_options)
     )
     assert config.parquet_options.prefetch_file_metadata is False
-    result = dataclasses.asdict(config, dict_factory=ConfigOptions.dict_factory)
+    result = cast(
+        "dict[str, dict[str, object]]",
+        dataclasses.asdict(config, dict_factory=ConfigOptions.dict_factory),
+    )
     assert result["parquet_options"]["prefetch_file_metadata"] is False
     assert result["executor"]["max_concurrent_io_tasks"] == {"local": 2, "remote": 8}
 

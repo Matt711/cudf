@@ -34,7 +34,7 @@ from __future__ import annotations
 import operator
 import typing
 from functools import reduce
-from typing import TYPE_CHECKING, TypedDict
+from typing import TYPE_CHECKING, TypedDict, cast
 
 import polars as pl
 
@@ -257,7 +257,7 @@ def _decompose_unique(
         partitioning information.
     """
     (child,) = unique.children
-    (maintain_order,) = unique.options
+    (maintain_order,) = cast("tuple[bool]", unique.options)
     columns, input_ir, partition_info = select(
         [child],
         input_ir,
