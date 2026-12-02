@@ -781,7 +781,7 @@ class RunConfig:
 
     def serialize(
         self, engine: pl.GPUEngine | None, quent_archive: Path | None
-    ) -> dict:
+    ) -> dict[str, Any]:
         """
         Serialize the run config to a dictionary.
 
@@ -952,12 +952,12 @@ def print_query_plan(
     return logical_plan, plan
 
 
-def is_remote_path(path: os.PathLike | str) -> bool:
+def is_remote_path(path: os.PathLike[str] | str) -> bool:
     """Return True if `path` is an S3 URL rather than a local path."""
     return str(path).startswith("s3://")
 
 
-def drop_file_page_cache_recursively(path: os.PathLike | str) -> None:
+def drop_file_page_cache_recursively(path: os.PathLike[str] | str) -> None:
     """Drop the Linux page cache for all local files under `path`."""
     if is_remote_path(path):
         return

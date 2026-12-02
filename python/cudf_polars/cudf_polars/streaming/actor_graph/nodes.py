@@ -410,13 +410,15 @@ async def fanout_node_unbounded(
         )
 
         # Track active send/drain tasks for each output
-        active_tasks: dict[int, asyncio.Task] = {}
+        active_tasks: dict[int, asyncio.Task[None]] = {}
 
         # Track which outputs need to be drained (set when no more input)
         needs_drain: set[int] = set()
 
         # Receive task
-        recv_task: asyncio.Task | None = asyncio.create_task(ch_in.recv(context))
+        recv_task: asyncio.Task[Message[TableChunk] | None] | None = (
+            asyncio.create_task(ch_in.recv(context))
+        )
 
         # Flag to indicate we should start a new receive (for backpressure)
         can_receive: bool = True
@@ -444,7 +446,7 @@ async def fanout_node_unbounded(
                 recv_task is not None or active_tasks or any(buffer_ids) or needs_drain
             ):
                 # Collect all currently active tasks
-                tasks_to_wait = list(active_tasks.values())
+                tasks_to_wait: list[asyncio.Task[Any]] = list(active_tasks.values())
                 # Only include recv_task if we're allowed to receive
                 if recv_task is not None and can_receive:
                     tasks_to_wait.append(recv_task)

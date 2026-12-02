@@ -13,16 +13,35 @@ import nvtx
 
 CUDF_POLARS_NVTX_DOMAIN = "cudf_polars"
 
-nvtx_annotate_cudf_polars = functools.partial(
+nvtx_annotate_cudf_polars: _NvtxAnnotate = functools.partial(
     nvtx.annotate, domain=CUDF_POLARS_NVTX_DOMAIN
 )
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from typing import Any, Protocol
 
     import cudf_polars.containers
     from cudf_polars.dsl import ir
     from cudf_polars.dsl.ir import IRExecutionContext
+
+    class _NvtxAnnotation(Protocol):
+        """An NVTX range, usable as a decorator or a context manager."""
+
+        def __call__[F: Callable[..., Any]](self, func: F, /) -> F: ...
+        def __enter__(self) -> None: ...
+        def __exit__(self, *exc: object) -> None: ...
+
+    class _NvtxAnnotate(Protocol):
+        """Typed view of ``nvtx.annotate`` with the cudf-polars domain bound."""
+
+        def __call__(
+            self,
+            message: str | None = None,
+            color: str | None = None,
+            category: str | None = None,
+            payload: float | str | tuple[float, ...] | None = None,
+        ) -> _NvtxAnnotation: ...
 
 
 IRType = TypeVar("IRType", bound="ir.IR")

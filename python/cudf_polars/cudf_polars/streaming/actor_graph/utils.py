@@ -99,11 +99,11 @@ class ChunkStore:
             self._store.extract(mid=mid)
         self._mids.clear()
 
-    def insert(self, msg: Message) -> None:
+    def insert(self, msg: Message[Any]) -> None:
         """Insert a message into the store."""
         self._mids.append(self._store.insert(msg))
 
-    def __iter__(self) -> Generator[Message, None, None]:
+    def __iter__(self) -> Generator[Message[Any], None, None]:
         """Yield messages in insertion order, draining the store."""
         while self._mids:
             yield self._store.extract(mid=self._mids.popleft())

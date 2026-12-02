@@ -3174,6 +3174,20 @@ def _apply_casts(df: DataFrame, casts: dict[str, DataType]) -> DataFrame:
     return DataFrame(columns, stream=df.stream)
 
 
+type _ConditionalJoinOptions = tuple[
+    tuple[
+        str,
+        polars._expr_nodes.Operator | Iterable[polars._expr_nodes.Operator],
+    ]
+    | None,
+    bool,
+    Zlice | None,
+    str,
+    bool,
+    Literal["none", "left", "right", "left_right", "right_left"],
+]
+
+
 class ConditionalJoin(IR):
     """A conditional inner join of two dataframes on a predicate."""
 
@@ -3204,18 +3218,7 @@ class ConditionalJoin(IR):
     _n_non_child_args = 2
     predicate: expr.Expr
     """Expression predicate to join on"""
-    options: tuple[
-        tuple[
-            str,
-            polars._expr_nodes.Operator | Iterable[polars._expr_nodes.Operator],
-        ]
-        | None,
-        bool,
-        Zlice | None,
-        str,
-        bool,
-        Literal["none", "left", "right", "left_right", "right_left"],
-    ]
+    options: _ConditionalJoinOptions
     """
     tuple of options:
     - predicates: tuple of ir join type (eg. ie_join) and (In)Equality conditions
@@ -3227,7 +3230,12 @@ class ConditionalJoin(IR):
     """
 
     def __init__(
-        self, schema: Schema, predicate: expr.Expr, options: tuple, left: IR, right: IR
+        self,
+        schema: Schema,
+        predicate: expr.Expr,
+        options: _ConditionalJoinOptions,
+        left: IR,
+        right: IR,
     ) -> None:
         self.schema = schema
         predicate = _strip_predicate_casts(predicate)
@@ -3254,7 +3262,7 @@ class ConditionalJoin(IR):
     def do_evaluate(
         cls,
         predicate_wrapper: Predicate,
-        options: tuple,
+        options: _ConditionalJoinOptions,
         left: DataFrame,
         right: DataFrame,
         *,
@@ -3635,7 +3643,9 @@ class Join(IR):
     def _joiners(
         how: Literal["Inner", "Left", "Right", "Full", "Semi", "Anti"],
     ) -> tuple[
-        Callable, plc.copying.OutOfBoundsPolicy, plc.copying.OutOfBoundsPolicy | None
+        Callable[..., Any],
+        plc.copying.OutOfBoundsPolicy,
+        plc.copying.OutOfBoundsPolicy | None,
     ]:
         if how == "Inner":
             return (

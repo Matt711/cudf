@@ -32,7 +32,7 @@ class State[N: Node[Any]](TypedDict):
     replacements: Mapping[N, N]
 
 
-def _replace(node: NodeT, fn: GenericTransformer[NodeT, NodeT, State]) -> NodeT:
+def _replace(node: NodeT, fn: GenericTransformer[NodeT, NodeT, State[NodeT]]) -> NodeT:
     try:
         return fn.state["replacements"][node]
     except KeyError:
@@ -55,7 +55,7 @@ def replace(nodes: Sequence[NodeT], replacements: Mapping[NodeT, NodeT]) -> list
     list
         Of nodes with replacements performed.
     """
-    mapper: GenericTransformer[NodeT, NodeT, State] = CachingVisitor(
+    mapper: GenericTransformer[NodeT, NodeT, State[NodeT]] = CachingVisitor(
         _replace, state={"replacements": replacements}
     )
     return [mapper(node) for node in nodes]

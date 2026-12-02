@@ -210,7 +210,7 @@ def generate_network(
     comm: Communicator,
     ir: IR,
     partition_info: MutableMapping[IR, PartitionInfo],
-    config_options: ConfigOptions,
+    config_options: ConfigOptions[StreamingExecutor],
     stats: StatsCollector,
     *,
     ir_context: IRExecutionContext,
@@ -219,7 +219,7 @@ def generate_network(
     quent_operator_map: dict[IR, uuid.UUID] | None = None,
     quent_query_worker_state: cudf_polars.quent._context.QuentQueryWorkerState
     | None = None,
-) -> tuple[list[Any], DeferredMessages]:
+) -> tuple[list[Any], DeferredMessages[Any]]:
     """
     Translate the IR graph to a RapidsMPF streaming network.
 

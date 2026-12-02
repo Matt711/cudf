@@ -80,7 +80,7 @@ class PDSDSPolarsQueries(PDSDSQueries):
     # See comments for EXPECTED_CASTS and EXPECTED_CASTS_DECIMAL
     # in cudf/python/cudf_polars/cudf_polars/streaming/benchmarks/pdsh.py
     # for more details.
-    EXPECTED_CASTS_DECIMAL: ClassVar[dict] = {
+    EXPECTED_CASTS_DECIMAL: ClassVar[dict[int, list[pl.Expr]]] = {
         2: [
             pl.col("round((sun_sales1 / sun_sales2), 2)").cast(pl.Decimal(38, 2)),
             pl.col("round((mon_sales1 / mon_sales2), 2)").cast(pl.Decimal(38, 2)),
@@ -205,7 +205,7 @@ class PDSDSPolarsQueries(PDSDSQueries):
         ],
         98: [pl.col("itemrevenue").cast(pl.Decimal(18, 2))],
     }
-    EXPECTED_CASTS: ClassVar[dict] = {
+    EXPECTED_CASTS: ClassVar[dict[int, list[pl.Expr]]] = {
         6: [pl.col("cnt").cast(COUNT_DTYPE)],
         10: [
             pl.col("cnt1").cast(COUNT_DTYPE),

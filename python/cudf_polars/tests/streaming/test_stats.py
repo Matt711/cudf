@@ -145,10 +145,12 @@ def test_base_stats_parquet(
 
     if max_footer_samples:
         assert source.row_count == df.height
-        assert source.column_storage_size("x") is not None
-        assert source.column_storage_size("x") > 0
-        assert source.column_storage_size("y") is not None
-        assert source.column_storage_size("y") > 0
+        x_size = source.column_storage_size("x")
+        y_size = source.column_storage_size("y")
+        assert x_size is not None
+        assert x_size > 0
+        assert y_size is not None
+        assert y_size > 0
     else:
         assert source.row_count is None
         assert source.column_storage_size("x") is None

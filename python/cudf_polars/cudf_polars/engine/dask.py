@@ -871,7 +871,7 @@ def evaluate_pipeline_dask_mode(
 
     if quent_context is not None:
         assert quent_runtime is not None
-        query_scope: contextlib.AbstractContextManager = quent_runtime.query(
+        query_scope: contextlib.AbstractContextManager[object] = quent_runtime.query(
             query_id, query_config=quent_context.query
         )
     else:

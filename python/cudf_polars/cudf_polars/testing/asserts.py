@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import polars as pl
 from polars import GPUEngine
@@ -181,8 +181,8 @@ def assert_sink_result_equal(
     path: str | Path,
     *,
     engine: GPUEngine,
-    read_kwargs: dict | None = None,
-    write_kwargs: dict | None = None,
+    read_kwargs: dict[str, Any] | None = None,
+    write_kwargs: dict[str, Any] | None = None,
 ) -> None:
     """
     Assert that writing a LazyFrame via sink produces the same output.
@@ -241,7 +241,7 @@ def assert_sink_ir_translation_raises(
     lazydf: pl.LazyFrame,
     path: str | Path,
     engine: pl.GPUEngine,
-    write_kwargs: dict,
+    write_kwargs: dict[str, Any],
     *exceptions: type[Exception],
 ) -> None:
     """

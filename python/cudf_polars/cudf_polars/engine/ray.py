@@ -182,7 +182,7 @@ def evaluate_pipeline_ray_mode(
     quent_runtime = config_options.executor.ray_context.quent_controller_runtime
     if quent_context is not None:
         assert quent_runtime is not None
-        query_scope: contextlib.AbstractContextManager = quent_runtime.query(
+        query_scope: contextlib.AbstractContextManager[object] = quent_runtime.query(
             query_id, query_config=quent_context.query
         )
     else:

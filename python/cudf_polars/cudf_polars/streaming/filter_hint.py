@@ -95,7 +95,7 @@ class JoinWithPrefilter(Join):
             )
 
     @classmethod
-    def do_evaluate(
+    def do_evaluate(  # type: ignore[override]
         cls,
         left_on: tuple[NamedExpr, ...],
         right_on: tuple[NamedExpr, ...],

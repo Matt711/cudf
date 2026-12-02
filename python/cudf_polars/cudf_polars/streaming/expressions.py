@@ -88,7 +88,7 @@ class State(TypedDict):
 
     input_ir: IR
     input_partition_info: PartitionInfo
-    config_options: ConfigOptions
+    config_options: ConfigOptions[StreamingExecutor]
     unique_names: Generator[str, None, None]
 
 
@@ -118,7 +118,7 @@ def hconcat_streaming_safe(shapes: Sequence[HConcatShape]) -> bool:
 def align_hconcat_inputs(
     inputs: Sequence[IR],
     partition_info: MutableMapping[IR, PartitionInfo],
-    config_options: ConfigOptions,
+    config_options: ConfigOptions[StreamingExecutor],
     *,
     streaming_safe: bool,
 ) -> list[IR]:
@@ -291,7 +291,7 @@ def _decompose_agg_node(
     agg: Agg | Len,
     input_ir: IR,
     partition_info: MutableMapping[IR, PartitionInfo],
-    config_options: ConfigOptions,
+    config_options: ConfigOptions[StreamingExecutor],
     *,
     names: Generator[str, None, None],
 ) -> tuple[Expr, IR, MutableMapping[IR, PartitionInfo]]:
@@ -656,7 +656,7 @@ def _decompose(expr: Expr, rec: ExprDecomposer) -> DecomposedExpr:
 def make_expr_decomposer(
     input_ir: IR,
     partition_info: MutableMapping[IR, PartitionInfo],
-    config_options: ConfigOptions,
+    config_options: ConfigOptions[StreamingExecutor],
     unique_names: Generator[str, None, None],
 ) -> ExprDecomposer:
     """Create a caching expression decomposer for the given input IR."""

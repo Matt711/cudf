@@ -37,6 +37,7 @@ from cudf_polars.streaming.base import (
 )
 from cudf_polars.streaming.io import (
     ParquetScanTask,
+    ParquetSourceInfo,
     ScanTask,
     StreamingScan,
     expand_scan_for_rank,
@@ -192,6 +193,7 @@ def test_prefetch_skips_paths_cached_by_stats_collection(
     stats = collect_statistics(ir, config, parquet_stats_executor)
 
     source = stats.scan_stats[ir]
+    assert isinstance(source, ParquetSourceInfo)
     assert source.cached_parquet_info is not None
     sampled_paths = {info.path for info in source.cached_parquet_info}
     assert len(sampled_paths) == max_footer_samples

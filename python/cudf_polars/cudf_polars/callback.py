@@ -249,7 +249,7 @@ def _callback(
     n_rows: int | None,
     *,
     memory_resource: rmm.mr.DeviceMemoryResource | None,
-    config_options: ConfigOptions,
+    config_options: ConfigOptions[ExecutorType],
 ) -> pl.DataFrame:
     assert with_columns is None
     assert pyarrow_predicate is None

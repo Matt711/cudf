@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import polars as pl
 
@@ -24,7 +24,7 @@ def make_partitioned_source(
     *,
     n_files: int = 1,
     row_group_size: int | None = None,
-    write_kwargs: dict | None = None,
+    write_kwargs: dict[str, Any] | None = None,
 ) -> None:
     """
     Write the Polars DataFrame to one or more files of the desired format.

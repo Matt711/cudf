@@ -265,7 +265,7 @@ def evaluate_pipeline_spmd_mode(
     quent_query_worker_state: QuentQueryWorkerState | None = None
     quent_worker_runtime = spmd_context.quent_worker_runtime
     quent_controller_runtime = spmd_context.quent_controller_runtime
-    query_scope: contextlib.AbstractContextManager = contextlib.nullcontext()
+    query_scope: contextlib.AbstractContextManager[object] = contextlib.nullcontext()
     if quent_context is not None:
         assert quent_worker_runtime is not None
         query_id = synchronize_quent_query_id(

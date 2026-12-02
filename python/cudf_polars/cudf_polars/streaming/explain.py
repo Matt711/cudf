@@ -11,7 +11,7 @@ import functools
 import os
 from itertools import groupby
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pylibcudf as plc
 
@@ -38,7 +38,7 @@ from cudf_polars.streaming.parallel import lower_ir_graph, optimize_with_stats
 from cudf_polars.streaming.statistics import (
     collect_statistics,
 )
-from cudf_polars.utils.config import ConfigOptions
+from cudf_polars.utils.config import ConfigOptions, StreamingExecutor
 
 if TYPE_CHECKING:
     from collections.abc import MutableMapping
@@ -150,7 +150,7 @@ def collect_partition_plan(
     lowered_ir = lowered.lowered
     partition_info = lowered.partition_info
 
-    seen: set[tuple] = set()
+    seen: set[tuple[Any, ...]] = set()
     rows: list[PartitionPlanRow] = []
 
     for node in traversal([lowered_ir]):
@@ -309,7 +309,7 @@ def _repr_ir_tree(
     *,
     offset: str = "",
     stats: StatsCollector | None = None,
-    config: ConfigOptions | None = None,
+    config: ConfigOptions[StreamingExecutor] | None = None,
 ) -> str:
     header = _repr_ir(ir, offset=offset)
     count = partition_info[ir].count if partition_info else None
@@ -358,7 +358,7 @@ def _repr_ir_tree(
     )
 
 
-def _repr_schema(schema: tuple | None) -> str:
+def _repr_schema(schema: tuple[Any, ...] | None) -> str:
     if schema is None:
         return ""  # pragma: no cover; no test yet
     names = tuple(schema)
@@ -367,7 +367,9 @@ def _repr_schema(schema: tuple | None) -> str:
     return f" {names}"
 
 
-def _repr_header(offset: str, label: str, schema: tuple | dict | None) -> str:
+def _repr_header(
+    offset: str, label: str, schema: tuple[Any, ...] | dict[str, Any] | None
+) -> str:
     return f"{offset}{label}{_repr_schema(tuple(schema) if schema is not None else None)}\n"
 
 
