@@ -170,15 +170,16 @@ async def _sample_chunks_for_size_estimate(
     metadata_in: ChannelMetadata,
     executor: StreamingExecutor,
     collective_ids: list[int],
-) -> tuple[ChunkStore, int]:
+) -> tuple[ChunkStore, int, bool]:
     """
     Sample chunks and estimate total data size to derive num_partitions dynamically.
 
     The sampled chunks are returned in replay order. The caller is
     responsible for replaying them into a channel via replay_buffered_channel.
+    The returned flag tells whether the sample holds this rank's whole input.
     """
     if executor.dynamic_planning is None:
-        return ChunkStore(context), num_partitions
+        return ChunkStore(context), num_partitions, False
 
     size_estimate_id = collective_ids.pop()
     target_partition_size = executor.target_partition_size
@@ -200,7 +201,52 @@ async def _sample_chunks_for_size_estimate(
         global_size = sample.total_size
 
     num_partitions = max(1, math.ceil(global_size / target_partition_size))
-    return sample.local_sample.chunks, num_partitions
+    return sample.local_sample.chunks, num_partitions, sample.is_complete
+
+
+async def _sort_single_batch(
+    context: Context,
+    comm: Communicator,
+    ir: Sort,
+    ir_context: IRExecutionContext,
+    ch_out: Channel[TableChunk],
+    chunks: ChunkStore,
+    by: list[str],
+    *,
+    tracer: ActorTracer | None,
+) -> None:
+    """Sort the whole input of a single rank as one batch."""
+    if tracer is not None:
+        tracer.decision = "single_batch"
+    # The output metadata matches that of a global sort into one partition.
+    order_keys = sort_to_order_keys(ir)
+    sort_boundaries_df = await compute_sort_boundaries(
+        context, comm, ir_context, [], ir, by, 1, None
+    )
+    await send_metadata(
+        ch_out,
+        context,
+        ChannelMetadata(
+            local_count=1,
+            partitioning=Partitioning(
+                build_order_scheme(context, order_keys, sort_boundaries_df),
+                "inherit",
+                row_orderings=(RowOrdering(order_keys, RowOrderingScope.GLOBAL),),
+            ),
+        ),
+    )
+    batch = [TableChunk.from_message(msg, br=context.br()) for msg in chunks]
+    if batch:
+        result = await evaluate_batch(batch, context, ir, ir_context=ir_context)
+    else:
+        result = await evaluate_chunk(
+            context,
+            empty_table_chunk(ir.children[0], context, ir_context.get_cuda_stream()),
+            ir,
+            ir_context=ir_context,
+        )
+    await send_chunk(context, ch_out, result, 0, tracer=tracer)
+    await ch_out.drain(context)
 
 
 async def _receive_and_buffer_chunks(
@@ -572,9 +618,27 @@ async def sort_actor(
             )
             return
 
-        sampled_chunks, num_partitions = await _sample_chunks_for_size_estimate(
+        (
+            sampled_chunks,
+            num_partitions,
+            sample_is_complete,
+        ) = await _sample_chunks_for_size_estimate(
             context, comm, ch_in, num_partitions, metadata_in, executor, collective_ids
         )
+        if comm.nranks == 1 and num_partitions == 1 and sample_is_complete:
+            # The sample holds all the data, so sampling sort boundaries and
+            # shuffling into a single partition would only add latency.
+            await _sort_single_batch(
+                context,
+                comm,
+                ir,
+                ir_context,
+                ch_out,
+                sampled_chunks,
+                by,
+                tracer=tracer,
+            )
+            return
 
         chunk_store = ChunkStore(context)
         _, local_candidates_list = await gather_in_task_group(
