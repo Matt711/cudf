@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import pylibcudf as plc
 
@@ -72,7 +72,9 @@ def rewrite_rolling(
     This scheme does not permit nested aggregations, so those are
     unsupported.
     """
-    rolling = cast("plrs._expr_nodes.RollingGroupOptions", options.rolling)
+    rolling = options.rolling
+    if rolling is None:  # pragma: no cover
+        raise AssertionError("Expected rolling group options")
     index_name = rolling.index_column
     index_dtype = schema[index_name]
     index_col = expr.Col(index_dtype, index_name)

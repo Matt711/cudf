@@ -10,7 +10,7 @@ import math
 import sys
 from decimal import Decimal
 from functools import partial
-from typing import TYPE_CHECKING, ClassVar, cast
+from typing import TYPE_CHECKING, ClassVar
 
 import polars as pl
 from polars.exceptions import ComputeError
@@ -18,13 +18,11 @@ from polars.exceptions import ComputeError
 import pylibcudf as plc
 
 from cudf_polars.containers import Column
-from cudf_polars.dsl.expressions.base import ExecutionContext, Expr
+from cudf_polars.dsl.expressions.base import ExecutionContext, Expr, bool_tuple
 from cudf_polars.dsl.expressions.literal import Literal
 from cudf_polars.utils.sorting import nulls_at_start
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
-
     from rmm.pylibrmm.stream import Stream
 
     from cudf_polars.containers import DataFrame, DataType
@@ -103,10 +101,11 @@ class SortedAgg(Expr):
     ) -> None:
         self.dtype = dtype
         self.name = name
-        stable, nulls_last, descending = cast(
-            "tuple[bool, Sequence[bool], Sequence[bool]]", options
-        )
-        self.options = (stable, tuple(nulls_last), tuple(descending))
+        match options:
+            case (bool() as stable, nulls_last, descending):
+                self.options = (stable, bool_tuple(nulls_last), bool_tuple(descending))
+            case _:  # pragma: no cover
+                raise AssertionError(f"Unexpected options for {name!r}: {options!r}")
         self.children = (value, *by)
         self.is_pointwise = False
         if name not in {"first", "last"}:
@@ -185,10 +184,14 @@ class Agg(Expr):
             req = plc.aggregation.product()
         elif name == "std":
             # TODO: handle nans
-            req = plc.aggregation.std(ddof=cast("int", options))
+            if not isinstance(options, int):  # pragma: no cover
+                raise AssertionError(f"Unexpected options for {name!r}: {options!r}")
+            req = plc.aggregation.std(ddof=options)
         elif name == "var":
             # TODO: handle nans
-            req = plc.aggregation.variance(ddof=cast("int", options))
+            if not isinstance(options, int):  # pragma: no cover
+                raise AssertionError(f"Unexpected options for {name!r}: {options!r}")
+            req = plc.aggregation.variance(ddof=options)
         elif name == "count":
             req = plc.aggregation.count(
                 null_handling=plc.types.NullPolicy.EXCLUDE
@@ -200,9 +203,9 @@ class Agg(Expr):
                 plc.aggregation.CorrelationType.PEARSON, 1
             )
         elif name == "cov":
-            req = plc.aggregation.covariance(
-                cast("int", options) + 1, cast("int", options)
-            )
+            if not isinstance(options, int):  # pragma: no cover
+                raise AssertionError(f"Unexpected options for {name!r}: {options!r}")
+            req = plc.aggregation.covariance(options + 1, options)
         elif name == "m2":  # pragma: no cover; doesn't have a direct polars equivalent
             req = plc.aggregation.m2()
         elif (
@@ -219,9 +222,13 @@ class Agg(Expr):
                 raise NotImplementedError("Quantile with duration data type")
             if plc.traits.is_timestamp(child.dtype.plc_type):
                 raise NotImplementedError("Quantile with temporal data types")
+            if not isinstance(quantile.value, (int, float)) or not isinstance(
+                options, str
+            ):  # pragma: no cover
+                raise AssertionError(f"Unexpected quantile arguments for {name!r}")
             req = plc.aggregation.quantile(
-                quantiles=[cast("float", quantile.value)],
-                interp=Agg.interp_mapping[cast("str", options)],
+                quantiles=[quantile.value],
+                interp=Agg.interp_mapping[options],
             )
         else:
             raise NotImplementedError(

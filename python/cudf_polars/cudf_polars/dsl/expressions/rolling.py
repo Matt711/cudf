@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 from functools import singledispatchmethod
-from typing import TYPE_CHECKING, ClassVar, cast
+from typing import TYPE_CHECKING, ClassVar
 
 import polars as pl
 
@@ -110,7 +110,8 @@ def to_request(
             # libcudf produces NaN. However, we can get the polars
             # behaviour by setting the minimum window size to ddof +
             # 1.
-            min_periods = cast("int", value.options) + 1
+            assert isinstance(value.options, int)
+            min_periods = value.options + 1
     else:
         col_obj = value.evaluate(
             df, context=ExecutionContext.ROLLING
@@ -470,9 +471,13 @@ class GroupedWindow(Expr):
                     stream=df.stream,
                 ).columns()[0]
             assert isinstance(rank_expr, expr.UnaryFunction)
-            method_str, descending, _ = cast(
-                "tuple[str, bool, object]", rank_expr.options
-            )
+            match rank_expr.options:
+                case (str() as method_str, bool() as descending, _):
+                    pass
+                case _:  # pragma: no cover
+                    raise AssertionError(
+                        f"Unexpected options for {rank_expr.name!r}: {rank_expr.options!r}"
+                    )
 
             rank_method = {
                 "average": plc.aggregation.RankMethod.AVERAGE,
@@ -511,11 +516,11 @@ class GroupedWindow(Expr):
         return rank_out_names, rank_out_dtypes, rank_tables
 
     @_apply_unary_op.register
-    def _(  # type: ignore[no-untyped-def]
+    def _(
         self,
         op: FillNullWithStrategyOp,
         df: DataFrame,
-        _,
+        _grouper: plc.groupby.GroupBy,
     ) -> tuple[list[str], list[DataType], list[plc.Table]]:
         named_exprs = op.named_exprs
 
@@ -546,11 +551,11 @@ class GroupedWindow(Expr):
         return names, dtypes, tables
 
     @_apply_unary_op.register
-    def _(  # type: ignore[no-untyped-def]
+    def _(
         self,
         op: CumSumOp,
         df: DataFrame,
-        _,
+        _grouper: plc.groupby.GroupBy,
     ) -> tuple[list[str], list[DataType], list[plc.Table]]:
         cum_named = op.named_exprs
         order_index = op.order_index
@@ -564,7 +569,8 @@ class GroupedWindow(Expr):
                 and v.name == "fill_null_with_strategy"
             ):
                 data_exprs.append(v.children[0].children[0])
-                fill_policies.append(_REPLACE_POLICY[cast("str", v.options[0])])
+                assert isinstance(v.options[0], str)
+                fill_policies.append(_REPLACE_POLICY[v.options[0]])
             else:
                 data_exprs.append(v.children[0])
                 fill_policies.append(None)
@@ -1343,7 +1349,8 @@ class GroupedWindow(Expr):
                     rank_expr = ne.value
                     assert isinstance(rank_expr, expr.UnaryFunction)
                     (child,) = rank_expr.children
-                    desc = cast("bool", rank_expr.options[1])
+                    desc = rank_expr.options[1]
+                    assert isinstance(desc, bool)
 
                     order_index = self._build_window_order_index(
                         by_cols,
@@ -1426,7 +1433,9 @@ class GroupedWindow(Expr):
             for ne in fill_named:
                 fill_null_expr = ne.value
                 assert isinstance(fill_null_expr, expr.UnaryFunction)
-                strategy_exprs[cast("str", fill_null_expr.options[0])].append(ne)
+                fill_strategy = fill_null_expr.options[0]
+                assert isinstance(fill_strategy, str)
+                strategy_exprs[fill_strategy].append(ne)
 
             for strategy, fill_exprs in strategy_exprs.items():
                 names, dtypes, tables = self._apply_unary_op(

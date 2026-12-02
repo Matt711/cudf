@@ -34,6 +34,15 @@ class ExecutionContext(IntEnum):
     WINDOW = enum.auto()
 
 
+def bool_tuple(value: object) -> tuple[bool, ...]:
+    """Check that ``value`` is a sequence of bools and return it as a tuple."""
+    if not isinstance(value, (tuple, list)) or not all(
+        isinstance(v, bool) for v in value
+    ):  # pragma: no cover
+        raise AssertionError(f"Expected a sequence of bool, got {value!r}")
+    return tuple(value)
+
+
 class Expr(Node["Expr"]):
     """An abstract expression object."""
 

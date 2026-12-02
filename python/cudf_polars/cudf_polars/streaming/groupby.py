@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import itertools
 import math
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import polars as pl
 
@@ -155,7 +155,8 @@ def _decompose_std_var(
     name: str, expr: Agg, *, names: Generator[str, None, None]
 ) -> tuple[NamedExpr, list[NamedExpr], list[NamedExpr], bool]:
     """Decompose a std or var aggregation using Welford's online algorithm."""
-    ddof = cast("int", expr.options)
+    ddof = expr.options
+    assert isinstance(ddof, int)
     (child,) = expr.children
     f64 = DataType(pl.Float64())
     i64 = DataType(pl.Int64())

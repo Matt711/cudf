@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import polars as pl
 
@@ -69,7 +69,9 @@ def rewrite_groupby_dynamic(
     options: plrs._expr_nodes.GroupbyOptions,
 ) -> ir.Select:
     """Rewrite a supported ``group_by_dynamic`` as a grouped truncation."""
-    dynamic = cast("plrs._expr_nodes.DynamicGroupOptions", options.dynamic)
+    dynamic = options.dynamic
+    if dynamic is None:  # pragma: no cover
+        raise AssertionError("Expected dynamic group options")
     _check_supported(dynamic)
     index_name = dynamic.index_column
     index_dtype = inp.schema[index_name]

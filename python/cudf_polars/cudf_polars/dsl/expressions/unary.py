@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING, ClassVar, TypeGuard, assert_never, cast
+from typing import TYPE_CHECKING, ClassVar, TypeGuard, assert_never
 
 import polars as pl
 from polars.exceptions import ComputeError, InvalidOperationError
@@ -14,13 +14,12 @@ from polars.exceptions import ComputeError, InvalidOperationError
 import pylibcudf as plc
 
 from cudf_polars.containers import Column, DataType
-from cudf_polars.dsl.expressions.base import ExecutionContext, Expr
+from cudf_polars.dsl.expressions.base import ExecutionContext, Expr, bool_tuple
 from cudf_polars.dsl.expressions.literal import Literal, LiteralColumn
 from cudf_polars.dsl.utils.reshape import broadcast
 from cudf_polars.utils import dtypes, sorting
 
 if TYPE_CHECKING:
-    import typing
     from collections.abc import Sequence
 
     from rmm.pylibrmm.stream import Stream
@@ -378,9 +377,17 @@ class UnaryFunction(Expr):
                 "Filling null values with limit specified is not yet supported."
             )
         if self.name == "hist":
-            bin_count, include_category, include_breakpoint = cast(
-                "tuple[int | None, bool, bool]", self.options
-            )
+            match self.options:
+                case (
+                    int() | None as bin_count,
+                    bool() as include_category,
+                    bool() as include_breakpoint,
+                ):
+                    pass
+                case _:  # pragma: no cover
+                    raise AssertionError(
+                        f"Unexpected options for {self.name!r}: {self.options!r}"
+                    )
             if include_category or include_breakpoint:
                 raise NotImplementedError(
                     "hist with category or breakpoint output is not supported"
@@ -436,8 +443,8 @@ class UnaryFunction(Expr):
             n_expr = children[1]
             if (
                 isinstance(n_expr, Literal)
-                and n_expr.value is not None
-                and cast("int", n_expr.value) < 0
+                and isinstance(n_expr.value, int)
+                and n_expr.value < 0
             ):
                 raise pl.exceptions.InvalidOperationError("n must not be negative")
         if self.name == "replace" and not all(
@@ -481,7 +488,7 @@ class UnaryFunction(Expr):
                 raise NotImplementedError(
                     "top_k_by only supports a single by expression"
                 )
-            self.options = (tuple(cast("Sequence[bool]", self.options[0])),)
+            self.options = (bool_tuple(self.options[0]),)
         if self.name in {"top_k", "top_k_by"} and isinstance(children[1], Literal):
             self._validate_top_k(children[1].value)
 
@@ -761,7 +768,13 @@ class UnaryFunction(Expr):
                 dtype=DataType(pl.Int32()),
             ).astype(self.dtype, stream=df.stream)
         if self.name == "arg_sort":
-            (descending, nulls_last) = cast("tuple[bool, bool]", self.options)
+            match self.options:
+                case (bool() as descending, bool() as nulls_last):
+                    pass
+                case _:  # pragma: no cover
+                    raise AssertionError(
+                        f"Unexpected options for {self.name!r}: {self.options!r}"
+                    )
             (column,) = (child.evaluate(df, context=context) for child in self.children)
             arg_order, arg_null_order = sorting.sort_order(
                 [descending], nulls_last=[nulls_last], num_keys=1
@@ -905,7 +918,13 @@ class UnaryFunction(Expr):
                 dtype=self.dtype,
             )
         if self.name == "hist":
-            bin_count, _, _ = cast("tuple[int, object, object]", self.options)
+            match self.options:
+                case (int() as bin_count, _, _):
+                    pass
+                case _:  # pragma: no cover
+                    raise AssertionError(
+                        f"Unexpected options for {self.name!r}: {self.options!r}"
+                    )
             (column,) = (child.evaluate(df, context=context) for child in self.children)
             if column.null_count > 0:
                 column = Column(
@@ -1101,10 +1120,13 @@ class UnaryFunction(Expr):
             )
         arg: plc.Column | plc.Scalar
         if self.name == "round":
-            (
-                decimal_places,
-                round_mode,
-            ) = cast("tuple[int, str]", self.options)
+            match self.options:
+                case (int() as decimal_places, str() as round_mode):
+                    pass
+                case _:  # pragma: no cover
+                    raise AssertionError(
+                        f"Unexpected options for {self.name!r}: {self.options!r}"
+                    )
             (values,) = (child.evaluate(df, context=context) for child in self.children)
             rounded = plc.round.round(
                 values.obj,
@@ -1123,7 +1145,13 @@ class UnaryFunction(Expr):
             )  # pragma: no cover
         elif self.name == "round_sig_figs":
             column = self.children[0].evaluate(df, context=context)
-            (digits,) = cast("tuple[int]", self.options)
+            match self.options:
+                case (int() as digits,):
+                    pass
+                case _:  # pragma: no cover
+                    raise AssertionError(
+                        f"Unexpected options for {self.name!r}: {self.options!r}"
+                    )
             out_type = self.dtype.plc_type
             is_float = plc.traits.is_floating_point(out_type)
             work_type = out_type if is_float else plc.DataType(plc.TypeId.FLOAT64)
@@ -1197,7 +1225,13 @@ class UnaryFunction(Expr):
             out_type = self.dtype.plc_type
             if not plc.traits.is_floating_point(out_type):
                 return column
-            (decimals,) = cast("tuple[int]", self.options)
+            match self.options:
+                case (int() as decimals,):
+                    pass
+                case _:  # pragma: no cover
+                    raise AssertionError(
+                        f"Unexpected options for {self.name!r}: {self.options!r}"
+                    )
             col_ref = plc.expressions.ColumnReference(0)
             one = plc.expressions.Literal(
                 plc.Scalar.from_py(1.0, out_type, stream=df.stream)
@@ -1360,10 +1394,15 @@ class UnaryFunction(Expr):
             )
         elif self.name == "set_sorted":
             (column,) = (child.evaluate(df, context=context) for child in self.children)
-            if isinstance(self.options[0], str):
-                descending = self.options[0] == "descending"  # pragma: no cover
-            else:
-                descending, _ = cast("tuple[bool, object]", self.options)
+            match self.options:
+                case (str() as sorted_order, *_):  # pragma: no cover
+                    descending = sorted_order == "descending"
+                case (bool() as descending, _):
+                    pass
+                case _:  # pragma: no cover
+                    raise AssertionError(
+                        f"Unexpected options for {self.name!r}: {self.options!r}"
+                    )
             order = (
                 plc.types.Order.DESCENDING if descending else plc.types.Order.ASCENDING
             )
@@ -1520,7 +1559,13 @@ class UnaryFunction(Expr):
             )[0].columns()
             return Column(first, dtype=self.dtype)
         elif self.name == "search_sorted":
-            side, descending = cast("tuple[str, bool]", self.options)
+            match self.options:
+                case (str() as side, bool() as descending):
+                    pass
+                case _:  # pragma: no cover
+                    raise AssertionError(
+                        f"Unexpected options for {self.name!r}: {self.options!r}"
+                    )
             column = self.children[0].evaluate(df, context=context)
             needles = self.children[1].evaluate(df, context=context)
             order = (
@@ -1604,10 +1649,22 @@ class UnaryFunction(Expr):
             )
         elif self.name == "fill_null_with_strategy":
             column = self.children[0].evaluate(df, context=context)
-            strategy, limit = cast(
-                "tuple[typing.Literal['forward', 'backward', 'min', 'max', 'mean', 'zero', 'one'], object]",
-                self.options,
-            )
+            match self.options:
+                case (
+                    "forward"
+                    | "backward"
+                    | "min"
+                    | "max"
+                    | "mean"
+                    | "zero"
+                    | "one" as strategy,
+                    limit,
+                ):
+                    pass
+                case _:  # pragma: no cover
+                    raise AssertionError(
+                        f"Unexpected options for {self.name!r}: {self.options!r}"
+                    )
             if (
                 column.null_count == 0
                 or limit == 0
@@ -1721,7 +1778,13 @@ class UnaryFunction(Expr):
             return Column(result, dtype=self.dtype)
         elif self.name == "rank":
             (column,) = (child.evaluate(df, context=context) for child in self.children)
-            method_str, descending, _ = cast("tuple[str, bool, object]", self.options)
+            match self.options:
+                case (str() as method_str, bool() as descending, _):
+                    pass
+                case _:  # pragma: no cover
+                    raise AssertionError(
+                        f"Unexpected options for {self.name!r}: {self.options!r}"
+                    )
 
             method = {
                 "average": plc.aggregation.RankMethod.AVERAGE,
@@ -1767,16 +1830,16 @@ class UnaryFunction(Expr):
             repeat_col = value_expr.evaluate(df, context=context)
             if isinstance(n_expr, Literal):
                 # A negative literal count is rejected in __init__.
-                rep_count: int = cast("int", n_expr.value)
+                assert isinstance(n_expr.value, int)
+                rep_count = n_expr.value
             else:
-                rep_count = cast(
-                    "int",
-                    (
-                        n_expr.evaluate(df, context=context)
-                        .obj_scalar(stream=df.stream)
-                        .to_py(stream=df.stream)
-                    ),
+                rep_value = (
+                    n_expr.evaluate(df, context=context)
+                    .obj_scalar(stream=df.stream)
+                    .to_py(stream=df.stream)
                 )
+                assert isinstance(rep_value, int)
+                rep_count = rep_value
                 if rep_count < 0:
                     raise pl.exceptions.InvalidOperationError("n must not be negative")
             return Column(
@@ -1791,15 +1854,13 @@ class UnaryFunction(Expr):
             repeat_by_col, count_column = (
                 child.evaluate(df, context=context) for child in self.children
             )
-            min_count = cast(
-                "int | None",
-                plc.reduce.reduce(
-                    count_column.obj,
-                    plc.aggregation.min(),
-                    count_column.dtype.plc_type,
-                    stream=df.stream,
-                ).to_py(stream=df.stream),
-            )
+            min_count = plc.reduce.reduce(
+                count_column.obj,
+                plc.aggregation.min(),
+                count_column.dtype.plc_type,
+                stream=df.stream,
+            ).to_py(stream=df.stream)
+            assert min_count is None or isinstance(min_count, int)
             if min_count is not None and min_count < 0:
                 raise pl.exceptions.InvalidOperationError("n must not be negative")
             count_column = count_column.astype(DataType(pl.Int32()), stream=df.stream)
@@ -1875,11 +1936,17 @@ class UnaryFunction(Expr):
             if by.size != col_value.size:
                 # A scalar key (e.g. ``x.max()``) applies to every row.
                 by = broadcast(by, target_length=col_value.size, stream=df.stream)[0]
-            (descending_by,) = cast("tuple[Sequence[bool]]", self.options)
+            match self.options:
+                case (tuple() as descending_by,):
+                    pass
+                case _:  # pragma: no cover
+                    raise AssertionError(
+                        f"Unexpected options for {self.name!r}: {self.options!r}"
+                    )
             k = self._top_k_count(self.children[1], df, context)
             order = (
                 plc.types.Order.ASCENDING
-                if descending_by[0]
+                if bool_tuple(descending_by)[0]
                 else plc.types.Order.DESCENDING
             )
             if by.is_sorted == plc.types.Sorted.YES:
@@ -1902,7 +1969,8 @@ class UnaryFunction(Expr):
             column = self.children[0].evaluate(df, context=context)
             n_expr = self.children[1]
             if isinstance(n_expr, Literal):
-                offset = cast("int", n_expr.value)
+                assert isinstance(n_expr.value, int)
+                offset = n_expr.value
             else:
                 n_col = n_expr.evaluate(df, context=context)
                 offset_py = n_col.obj_scalar(stream=df.stream).to_py(stream=df.stream)
@@ -2139,14 +2207,15 @@ class UnaryFunction(Expr):
             value_expr = self.children[1]
             n_expr = self.children[2]
             if isinstance(n_expr, Literal):
-                count = cast("int", n_expr.value)
+                count_value = n_expr.value
             else:
-                count = cast(
-                    "int",
+                count_value = (
                     n_expr.evaluate(df, context=context)
                     .obj_scalar(stream=df.stream)
-                    .to_py(stream=df.stream),
+                    .to_py(stream=df.stream)
                 )
+            assert isinstance(count_value, int)
+            count = count_value
             if count < 0:
                 # Polars raises during runtime
                 raise pl.exceptions.InvalidOperationError("n must not be negative")
@@ -2167,7 +2236,13 @@ class UnaryFunction(Expr):
             )
         elif self.name == "gather_every":
             (column,) = (child.evaluate(df, context=context) for child in self.children)
-            offset, n = cast("tuple[int, int]", self.options)
+            match self.options:
+                case (int() as offset, int() as n):
+                    pass
+                case _:  # pragma: no cover
+                    raise AssertionError(
+                        f"Unexpected options for {self.name!r}: {self.options!r}"
+                    )
             size = column.obj.size()
             if size == 0 or (offset == 0 and n == 1):
                 return column
