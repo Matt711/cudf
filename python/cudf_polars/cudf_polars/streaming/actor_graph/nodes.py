@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import asyncio
 from functools import partial
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from cudf_streaming.channel_metadata import ChannelMetadata
 from cudf_streaming.table_chunk import (
@@ -52,7 +52,11 @@ if TYPE_CHECKING:
 
     from cudf_polars.containers import DataFrame
     from cudf_polars.dsl.ir import IRExecutionContext
-    from cudf_polars.streaming.actor_graph.dispatch import SubNetGenerator
+    from cudf_polars.streaming.actor_graph.dispatch import (
+        Actor,
+        SubNetGenerator,
+        SubNetwork,
+    )
 
     type PartitioningCallback = Callable[
         [Sequence[ChannelMetadata], Context],
@@ -446,7 +450,9 @@ async def fanout_node_unbounded(
                 recv_task is not None or active_tasks or any(buffer_ids) or needs_drain
             ):
                 # Collect all currently active tasks
-                tasks_to_wait: list[asyncio.Task[Any]] = list(active_tasks.values())
+                tasks_to_wait: list[asyncio.Task[Message[TableChunk] | None]] = list(
+                    active_tasks.values()
+                )
                 # Only include recv_task if we're allowed to receive
                 if recv_task is not None and can_receive:
                     tasks_to_wait.append(recv_task)
@@ -471,16 +477,16 @@ async def fanout_node_unbounded(
                     break
 
                 # Wait for ANY task to complete
-                done: set[asyncio.Task[Any]]
+                done: set[asyncio.Task[Message[TableChunk] | None]]
                 done, _ = await asyncio.wait(
                     tasks_to_wait, return_when=asyncio.FIRST_COMPLETED
                 )
 
                 # Process completed tasks
-                for task in done:
-                    if task is recv_task:
+                for finished in done:
+                    if finished is recv_task:
                         # Receive completed
-                        msg: Message[TableChunk] | None = task.result()
+                        msg: Message[TableChunk] | None = finished.result()
                         if msg is None:
                             # End of input - mark all outputs as needing drain
                             recv_task = None
@@ -546,7 +552,7 @@ async def fanout_node_unbounded(
                     else:
                         # Must be a send or drain task - find which output and remove it
                         for idx, at in list(active_tasks.items()):
-                            if at is task:
+                            if at is finished:
                                 del active_tasks[idx]
                                 # A send completed - allow receiving again
                                 can_receive = True
@@ -564,9 +570,7 @@ async def fanout_node_unbounded(
 
 
 @generate_ir_sub_network.register(IR)
-def _(
-    ir: IR, rec: SubNetGenerator
-) -> tuple[dict[IR, list[Any]], dict[IR, ChannelManager]]:
+def _(ir: IR, rec: SubNetGenerator) -> SubNetwork:
     # Default generate_ir_sub_network logic.
     # Use simple pointwise node.
 
@@ -658,22 +662,18 @@ async def empty_node(
 
 
 @generate_ir_sub_network.register(Empty)
-def _(
-    ir: Empty, rec: SubNetGenerator
-) -> tuple[dict[IR, list[Any]], dict[IR, ChannelManager]]:
+def _(ir: Empty, rec: SubNetGenerator) -> SubNetwork:
     """Generate network for Empty node - produces one empty chunk."""
     context = rec.state["context"]
     ir_context = ir_context_for_node(rec, ir)
     channels: dict[IR, ChannelManager] = {ir: ChannelManager(rec.state["context"])}
-    nodes: dict[IR, list[Any]] = {
+    nodes: dict[IR, list[Actor]] = {
         ir: [empty_node(context, ir, ir_context, channels[ir].reserve_input_slot())]
     }
     return nodes, channels
 
 
-def generate_ir_sub_network_wrapper(
-    ir: IR, rec: SubNetGenerator
-) -> tuple[dict[IR, list[Any]], dict[IR, ChannelManager]]:
+def generate_ir_sub_network_wrapper(ir: IR, rec: SubNetGenerator) -> SubNetwork:
     """
     Generate a sub-network for the RapidsMPF streaming runtime.
 
@@ -699,7 +699,7 @@ def generate_ir_sub_network_wrapper(
         count = fanout_info.num_consumers
         manager = ChannelManager(rec.state["context"], count=count)
         ir_context = ir_context_for_node(rec, ir)
-        fanout_node: Any
+        fanout_node: Actor
         if fanout_info.unbounded:
             fanout_node = fanout_node_unbounded(
                 rec.state["context"],
@@ -769,7 +769,7 @@ async def metadata_drain_node(
     ir: IR,
     ir_context: IRExecutionContext,
     ch_in: Channel[TableChunk],
-    ch_out: Any,
+    ch_out: Channel[TableChunk],
     metadata_collector: list[ChannelMetadata] | None,
 ) -> None:
     """

@@ -11,7 +11,7 @@ import math
 import statistics
 from collections import defaultdict
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, NamedTuple, overload
+from typing import TYPE_CHECKING, ClassVar, Literal, NamedTuple, overload
 
 import polars as pl
 
@@ -1095,7 +1095,7 @@ def _prepare_sink_directory(path: str) -> None:
 
 def _sink_to_parquet_file(
     path: str,
-    options: dict[str, Any],
+    options: dict[str, object],
     writer: plc.io.parquet.ChunkedParquetWriter | None,
     df: DataFrame,
 ) -> plc.io.parquet.ChunkedParquetWriter:
@@ -1125,7 +1125,7 @@ def _sink_to_parquet_file(
 def _sink_to_file(
     kind: Literal["Parquet"],
     path: str,
-    options: dict[str, Any],
+    options: dict[str, object],
     writer_state: plc.io.parquet.ChunkedParquetWriter,
     df: DataFrame,
 ) -> plc.io.parquet.ChunkedParquetWriter: ...
@@ -1135,7 +1135,7 @@ def _sink_to_file(
 def _sink_to_file(
     kind: str,
     path: str,
-    options: dict[str, Any],
+    options: dict[str, object],
     writer_state: None,
     df: DataFrame,
 ) -> Literal[True]: ...
@@ -1144,8 +1144,8 @@ def _sink_to_file(
 def _sink_to_file(
     kind: str,
     path: str,
-    options: dict[str, Any],
-    writer_state: Any,
+    options: dict[str, object],
+    writer_state: plc.io.parquet.ChunkedParquetWriter | None,
     df: DataFrame,
 ) -> Literal[True] | plc.io.parquet.ChunkedParquetWriter:
     """Sink a partition to an open file."""

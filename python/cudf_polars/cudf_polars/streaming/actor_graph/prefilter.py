@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Literal, Never
 
 import pylibcudf as plc
 from cudf_streaming import BloomFilter
@@ -38,6 +38,7 @@ if TYPE_CHECKING:
 
     from cudf_polars.containers import DataType
     from cudf_polars.dsl.expr import NamedExpr
+    from cudf_polars.streaming.actor_graph.tracing import AnyChannel
     from cudf_polars.streaming.actor_graph.utils import TableSizeStats
     from cudf_polars.streaming.filter_hint import (
         JoinSide,
@@ -234,14 +235,14 @@ class PrefilterExecution:
 
     def __init__(self, context: Context) -> None:
         self.context = context
-        self.tasks: list[Coroutine[Any, Any, None]] = []
-        self.channels: list[Channel[Any]] = []
+        self.tasks: list[Coroutine[object, Never, None]] = []
+        self.channels: list[AnyChannel] = []
 
-    def add_task(self, task: Coroutine[Any, Any, None]) -> None:
+    def add_task(self, task: Coroutine[object, Never, None]) -> None:
         """Add an actor task to the prefilter execution."""
         self.tasks.append(task)
 
-    def add_channel(self, channel: Channel[Any]) -> None:
+    def add_channel(self, channel: AnyChannel) -> None:
         """Register an auxiliary channel for shutdown on failure."""
         self.channels.append(channel)
 

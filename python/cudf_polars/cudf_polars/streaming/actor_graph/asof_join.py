@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import warnings
 from contextlib import aclosing
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Literal
 
 import polars as pl
 
@@ -54,9 +54,13 @@ if TYPE_CHECKING:
     from rapidsmpf.communicator.communicator import Communicator
     from rapidsmpf.streaming.core.channel import Channel
     from rapidsmpf.streaming.core.context import Context
+    from rmm.pylibrmm.stream import Stream
 
     from cudf_polars.dsl.ir import IRExecutionContext
-    from cudf_polars.streaming.actor_graph.dispatch import SubNetGenerator
+    from cudf_polars.streaming.actor_graph.dispatch import (
+        SubNetGenerator,
+        SubNetwork,
+    )
 
 
 async def _iter_channel_chunks(
@@ -114,13 +118,13 @@ class _AscendingOrder:
     ) -> None:
         """Initialize order checks across successive chunks."""
         self.ir_context = ir_context
-        self.first: tuple[plc.Table, Any] | None = None
-        self.previous: tuple[plc.Table, Any] | None = None
+        self.first: tuple[plc.Table, Stream] | None = None
+        self.previous: tuple[plc.Table, Stream] | None = None
         self.validate = validate
         self.track_first = track_first
 
     @staticmethod
-    def endpoint(table: plc.Table, row: int, stream: Any) -> plc.Table:
+    def endpoint(table: plc.Table, row: int, stream: Stream) -> plc.Table:
         """Copy one key row for cross-chunk comparisons."""
         return plc.copying.slice(table, [row, row + 1], stream=stream)[0].copy(
             stream=stream
@@ -134,7 +138,7 @@ class _AscendingOrder:
         ) // max(table.num_rows(), 1)
         return max(1, 4 * row_bytes)
 
-    def check(self, table: plc.Table, upstream: Any) -> None:
+    def check(self, table: plc.Table, upstream: Stream) -> None:
         """Observe this chunk and optionally validate its ascending order."""
         if not table.num_rows():
             return None
@@ -237,7 +241,7 @@ class _AsofCursor:
 
     @staticmethod
     def _searchable_left_keys(
-        keys: plc.Table, stream: Any
+        keys: plc.Table, stream: Stream
     ) -> tuple[plc.Table, plc.Column]:
         """Drop null as-of keys while retaining their original row positions."""
         row_positions = plc.filling.sequence(
@@ -909,9 +913,7 @@ async def asof_join_actor(
 
 
 @generate_ir_sub_network.register(AsofJoin)
-def generate_asof_join_sub_network(
-    ir: AsofJoin, rec: SubNetGenerator
-) -> tuple[dict[IR, list[Any]], dict[IR, ChannelManager]]:
+def generate_asof_join_sub_network(ir: AsofJoin, rec: SubNetGenerator) -> SubNetwork:
     """Select the dedicated as-of actor or the single-partition default actor."""
     if not _has_direct_asof_on(ir):
         return generate_ir_sub_network.dispatch(IR)(ir, rec)

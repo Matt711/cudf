@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from cudf_streaming.channel_metadata import OrderKey
 from rapidsmpf.streaming.core.actor import define_actor
@@ -31,8 +31,11 @@ if TYPE_CHECKING:
     from rapidsmpf.streaming.core.channel import Channel
     from rapidsmpf.streaming.core.context import Context
 
-    from cudf_polars.dsl.ir import IR, IRExecutionContext
-    from cudf_polars.streaming.actor_graph.dispatch import SubNetGenerator
+    from cudf_polars.dsl.ir import IRExecutionContext
+    from cudf_polars.streaming.actor_graph.dispatch import (
+        SubNetGenerator,
+        SubNetwork,
+    )
 
 
 def _hint_sorted_order_keys(ir: HintSorted) -> list[OrderKey]:
@@ -84,9 +87,7 @@ async def hint_sorted_actor(
 
 
 @generate_ir_sub_network.register(HintSorted)
-def _(
-    ir: HintSorted, rec: SubNetGenerator
-) -> tuple[dict[IR, list[Any]], dict[IR, ChannelManager]]:
+def _(ir: HintSorted, rec: SubNetGenerator) -> SubNetwork:
     nodes, channels = process_children(ir, rec)
     channels[ir] = ChannelManager(rec.state["context"])
     (collective_id,) = rec.state["collective_id_map"][ir]

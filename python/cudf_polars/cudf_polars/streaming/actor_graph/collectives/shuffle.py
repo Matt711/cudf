@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import pylibcudf as plc
 import pylibcudf.partitioning
@@ -61,8 +61,11 @@ if TYPE_CHECKING:
     from rmm.pylibrmm.stream import Stream
 
     from cudf_polars.dsl.expr import NamedExpr
-    from cudf_polars.dsl.ir import IR, IRExecutionContext
-    from cudf_polars.streaming.actor_graph.dispatch import SubNetGenerator
+    from cudf_polars.dsl.ir import IRExecutionContext
+    from cudf_polars.streaming.actor_graph.dispatch import (
+        SubNetGenerator,
+        SubNetwork,
+    )
     from cudf_polars.typing import Schema
 
 
@@ -463,11 +466,13 @@ class LocalRepartitioner:
         """Exit the context manager, releasing the local shuffle."""
         await self._local_shuffle.__aexit__(exc_type, exc, tb)
 
-    def _iter_pieces(self) -> Iterator[Any]:
+    def _iter_pieces(self) -> Iterator[PackedData]:
         for partition_id in self._global_shuffle.local_partitions():
             yield from self._global_shuffle.extract_pieces(partition_id)
 
-    async def _unpack_table(self, piece: Any, stream: Stream) -> plc.Table | None:
+    async def _unpack_table(
+        self, piece: PackedData, stream: Stream
+    ) -> plc.Table | None:
         # TODO: batch pieces up to target_partition_size before unpacking
         pieces = [piece]
         reservation = await reserve_memory(
@@ -779,9 +784,7 @@ async def shuffle_actor(
 
 
 @generate_ir_sub_network.register(Shuffle)
-def _(
-    ir: Shuffle, rec: SubNetGenerator
-) -> tuple[dict[IR, list[Any]], dict[IR, ChannelManager]]:
+def _(ir: Shuffle, rec: SubNetGenerator) -> SubNetwork:
     # Local shuffle operation.
 
     # Process children

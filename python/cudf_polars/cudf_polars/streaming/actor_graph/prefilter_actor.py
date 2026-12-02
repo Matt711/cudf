@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from cudf_streaming import CardinalityEstimator
 from rapidsmpf.streaming.core.actor import define_actor
@@ -40,8 +40,11 @@ if TYPE_CHECKING:
     from rapidsmpf.streaming.core.channel import Channel
     from rapidsmpf.streaming.core.context import Context
 
-    from cudf_polars.dsl.ir import IR, IRExecutionContext
-    from cudf_polars.streaming.actor_graph.dispatch import SubNetGenerator
+    from cudf_polars.dsl.ir import IRExecutionContext
+    from cudf_polars.streaming.actor_graph.dispatch import (
+        SubNetGenerator,
+        SubNetwork,
+    )
     from cudf_polars.streaming.actor_graph.utils import TableSizeStats
     from cudf_polars.utils.config import StreamingExecutor
 
@@ -200,7 +203,7 @@ async def pushdown_filter_actor(
 @generate_ir_sub_network.register(PushdownFilterHint)
 def generate_pushdown_filter_subnetwork(
     ir: PushdownFilterHint, rec: SubNetGenerator
-) -> tuple[dict[IR, list[Any]], dict[IR, ChannelManager]]:
+) -> SubNetwork:
     """Generate the actor subnetwork for a standalone filter hint."""
     target, domain = ir.children
     actors, channels = process_children(ir, rec)

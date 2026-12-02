@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import dataclasses
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Protocol
 
 from rapidsmpf.memory.buffer import MemoryType
 from rapidsmpf.streaming.core.message import Message
@@ -14,10 +14,23 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from cudf_streaming.table_chunk import TableChunk
-    from rapidsmpf.streaming.core.channel import Channel
+    from rapidsmpf.streaming.core.channel import Channel, ChannelMetrics
     from rapidsmpf.streaming.core.context import Context
 
     from cudf_polars.streaming.actor_graph.prefilter import RuntimePrefilterStatistics
+
+
+class AnyChannel(Protocol):
+    """A channel with any payload type."""
+
+    async def shutdown(self, ctx: Context) -> None:
+        """Shut down the data path."""
+
+    async def shutdown_metadata(self, ctx: Context) -> None:
+        """Shut down the metadata path."""
+
+    def metrics(self) -> ChannelMetrics:
+        """Return the channel metrics."""
 
 
 def _zero_bytes_by_tier() -> dict[MemoryType, int]:
@@ -88,8 +101,8 @@ class ActorTracer:
 def record_channel_metrics(
     tracer: ActorTracer,
     *,
-    chs_in: Sequence[Channel[Any]],
-    chs_out: Sequence[Channel[Any]],
+    chs_in: Sequence[AnyChannel],
+    chs_out: Sequence[AnyChannel],
 ) -> None:
     """
     Record boundary channel byte volumes on an actor tracer.

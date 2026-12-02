@@ -14,7 +14,7 @@ from collections import deque
 from contextlib import aclosing, asynccontextmanager
 from dataclasses import dataclass, replace
 from functools import reduce
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Literal, Never, overload
 
 import pylibcudf as plc
 import rmm.mr
@@ -70,7 +70,12 @@ if TYPE_CHECKING:
     from rmm.pylibrmm.stream import Stream
 
     from cudf_polars.dsl.ir import IR, IRExecutionContext
-    from cudf_polars.streaming.actor_graph.dispatch import SubNetGenerator
+    from cudf_polars.streaming.actor_graph.dispatch import (
+        Actor,
+        SubNetGenerator,
+        SubNetwork,
+    )
+    from cudf_polars.streaming.actor_graph.tracing import AnyChannel
     from cudf_polars.typing import Schema
 
 
@@ -99,11 +104,11 @@ class ChunkStore:
             self._store.extract(mid=mid)
         self._mids.clear()
 
-    def insert(self, msg: Message[Any]) -> None:
+    def insert(self, msg: Message[TableChunk]) -> None:
         """Insert a message into the store."""
         self._mids.append(self._store.insert(msg))
 
-    def __iter__(self) -> Generator[Message[Any], None, None]:
+    def __iter__(self) -> Generator[Message[TableChunk], None, None]:
         """Yield messages in insertion order, draining the store."""
         while self._mids:
             yield self._store.extract(mid=self._mids.popleft())
@@ -130,7 +135,30 @@ def set_memory_resource(mr: rmm.mr.DeviceMemoryResource) -> Iterator[None]:
         rmm.mr.set_current_device_resource(old)
 
 
-async def gather_in_task_group(*coroutines: Coroutine[Any, Any, Any]) -> list[Any]:
+type _Coro[T] = Coroutine[object, Never, T]
+
+
+@overload
+async def gather_in_task_group[A, B](a: _Coro[A], b: _Coro[B], /) -> tuple[A, B]: ...
+
+
+@overload
+async def gather_in_task_group[A, B, C](
+    a: _Coro[A], b: _Coro[B], c: _Coro[C], /
+) -> tuple[A, B, C]: ...
+
+
+@overload
+async def gather_in_task_group[A, B, C, D](
+    a: _Coro[A], b: _Coro[B], c: _Coro[C], d: _Coro[D], /
+) -> tuple[A, B, C, D]: ...
+
+
+@overload
+async def gather_in_task_group[T](*coroutines: _Coro[T]) -> list[T]: ...
+
+
+async def gather_in_task_group(*coroutines: _Coro[object]) -> Sequence[object]:
     """
     asyncio.gather-like API for running tasks in a asyncio.TaskGroup.
 
@@ -141,7 +169,7 @@ async def gather_in_task_group(*coroutines: Coroutine[Any, Any, Any]) -> list[An
 
     Returns
     -------
-    list[Any]
+    list
         The results of the coroutines.
     """
     async with asyncio.TaskGroup() as tg:
@@ -149,7 +177,7 @@ async def gather_in_task_group(*coroutines: Coroutine[Any, Any, Any]) -> list[An
     return [task.result() for task in tasks]
 
 
-async def shutdown_channels(context: Context, *channels: Channel[Any]) -> None:
+async def shutdown_channels(context: Context, *channels: AnyChannel) -> None:
     """Shutdown data and metadata paths for all channels."""
     await gather_in_task_group(
         *itertools.chain.from_iterable(
@@ -160,7 +188,7 @@ async def shutdown_channels(context: Context, *channels: Channel[Any]) -> None:
 
 @asynccontextmanager
 async def shutdown_channels_on_error(
-    context: Context, *channels: Channel[Any]
+    context: Context, *channels: AnyChannel
 ) -> AsyncIterator[None]:
     """Shutdown channels on error without actor tracing."""
     try:
@@ -187,9 +215,9 @@ class ActorScope:
 async def shutdown_on_error(
     context: Context,
     *,
-    chs_in: Sequence[Channel[Any]] = (),
-    chs_out: Sequence[Channel[Any]] = (),
-    chs_aux: Sequence[Channel[Any]] = (),
+    chs_in: Sequence[AnyChannel] = (),
+    chs_out: Sequence[AnyChannel] = (),
+    chs_aux: Sequence[AnyChannel] = (),
     trace_ir: IR,
     ir_context: IRExecutionContext | None = None,
 ) -> AsyncIterator[ActorScope]:
@@ -957,10 +985,16 @@ class ChunkSampler:
     async def sample(self) -> TableSizeStats:
         """Sample the configured channel and return extrapolated statistics."""
         ch_sampled: Channel[TableChunk] = self.context.create_channel()
-        temporary_channels: list[Channel[Any]] = [ch_sampled]
-        tasks: list[Coroutine[Any, Any, Any]]
+        temporary_channels: list[AnyChannel] = [ch_sampled]
         if self.cardinality_estimator is None:
-            tasks = [self.sample_channel(ch_sampled), self.store_sample(ch_sampled)]
+            async with shutdown_channels_on_error(self.context, *temporary_channels):
+                (
+                    (is_complete, sample_bytes, sample_rows),
+                    chunks,
+                ) = await gather_in_task_group(
+                    self.sample_channel(ch_sampled), self.store_sample(ch_sampled)
+                )
+            cardinality = None
         else:
             ch_cardinality_input: Channel[TableChunk] = self.context.create_channel()
             ch_cardinality: Channel[CardinalityEstimate] = self.context.create_channel()
@@ -968,26 +1002,24 @@ class ChunkSampler:
             # The sampled output must be consumed concurrently with estimation:
             # backpressure there can prevent the cardinality result from being
             # produced.
-            tasks = [
-                self.sample_channel(ch_cardinality_input),
-                self.cardinality_estimator.estimate(
-                    self.context,
-                    ch_cardinality_input,
-                    ch_cardinality,
-                    ch_sampled,
-                    self.cardinality_columns,
-                ),
-                self.store_sample(ch_sampled),
-                ch_cardinality.recv(self.context),
-            ]
-
-        async with shutdown_channels_on_error(self.context, *temporary_channels):
-            results = await gather_in_task_group(*tasks)
-        if self.cardinality_estimator is None:
-            (is_complete, sample_bytes, sample_rows), chunks = results
-            cardinality = None
-        else:
-            (is_complete, sample_bytes, sample_rows), _, chunks, msg = results
+            async with shutdown_channels_on_error(self.context, *temporary_channels):
+                (
+                    (is_complete, sample_bytes, sample_rows),
+                    _,
+                    chunks,
+                    msg,
+                ) = await gather_in_task_group(
+                    self.sample_channel(ch_cardinality_input),
+                    self.cardinality_estimator.estimate(
+                        self.context,
+                        ch_cardinality_input,
+                        ch_cardinality,
+                        ch_sampled,
+                        self.cardinality_columns,
+                    ),
+                    self.store_sample(ch_sampled),
+                    ch_cardinality.recv(self.context),
+                )
             if msg is None:
                 raise RuntimeError("Cardinality estimator did not produce an estimate")
             cardinality = CardinalityEstimate.from_message(msg)
@@ -1172,9 +1204,7 @@ class ChannelManager:
         return self._channel_slots[self._reserved_output_slots - 1]
 
 
-def process_children(
-    ir: IR, rec: SubNetGenerator
-) -> tuple[dict[IR, list[Any]], dict[IR, ChannelManager]]:
+def process_children(ir: IR, rec: SubNetGenerator) -> SubNetwork:
     """
     Process children IR nodes and aggregate their nodes and channels.
 
@@ -1200,7 +1230,7 @@ def process_children(
         return {}, {}
 
     _nodes_list, _channels_list = zip(*(rec(c) for c in ir.children), strict=True)
-    nodes: dict[IR, list[Any]] = reduce(operator.or_, _nodes_list)
+    nodes: dict[IR, list[Actor]] = reduce(operator.or_, _nodes_list)
     channels: dict[IR, ChannelManager] = reduce(operator.or_, _channels_list)
     return nodes, channels
 

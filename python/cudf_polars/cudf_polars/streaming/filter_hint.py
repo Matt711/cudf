@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, ClassVar, Literal
+from typing import TYPE_CHECKING, ClassVar, Literal
 
 from cudf_polars.dsl.ir import IR, Join
 
@@ -15,10 +15,18 @@ if TYPE_CHECKING:
     from cudf_polars.containers import DataFrame
     from cudf_polars.dsl.expr import NamedExpr
     from cudf_polars.dsl.ir import IRExecutionContext
-    from cudf_polars.typing import Schema
+    from cudf_polars.typing import Schema, Slice
 
 
 type JoinSide = Literal["left", "right"]
+type JoinOptions = tuple[
+    Literal["Inner", "Left", "Right", "Full", "Semi", "Anti", "Cross"],
+    bool,
+    Slice | None,
+    str,
+    bool,
+    Literal["none", "left", "right", "left_right", "right_left"],
+]
 type HintPlacement = Literal["join_input", "pushed_down"]
 
 
@@ -62,7 +70,7 @@ class JoinWithPrefilter(Join):
         schema: Schema,
         left_on: Sequence[NamedExpr],
         right_on: Sequence[NamedExpr],
-        options: Any,
+        options: JoinOptions,
         prefilters: Sequence[Prefilter],
         left: IR,
         right: IR,
@@ -99,7 +107,7 @@ class JoinWithPrefilter(Join):
         cls,
         left_on: tuple[NamedExpr, ...],
         right_on: tuple[NamedExpr, ...],
-        options: Any,
+        options: JoinOptions,
         prefilters: tuple[Prefilter, ...],
         left: DataFrame,
         right: DataFrame,

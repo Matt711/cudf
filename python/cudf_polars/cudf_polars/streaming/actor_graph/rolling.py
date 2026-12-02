@@ -7,7 +7,7 @@ from __future__ import annotations
 from collections import deque
 from contextlib import aclosing, suppress
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import pylibcudf as plc
 from cudf_streaming.channel_metadata import ChannelMetadata
@@ -52,7 +52,10 @@ if TYPE_CHECKING:
         OverlapPolicy,
         StagedChunk,
     )
-    from cudf_polars.streaming.actor_graph.dispatch import SubNetGenerator
+    from cudf_polars.streaming.actor_graph.dispatch import (
+        SubNetGenerator,
+        SubNetwork,
+    )
     from cudf_polars.streaming.actor_graph.tracing import ActorTracer
 
 
@@ -334,7 +337,7 @@ async def rolling_actor(
 
 def generate_rolling_sub_network(
     ir: Rolling | FixedSizeRolling, rec: SubNetGenerator
-) -> tuple[dict[IR, list[Any]], dict[IR, ChannelManager]]:
+) -> SubNetwork:
     """Generate sub-network for rolling operations."""
     actors, channels = process_children(ir, rec)
     channels[ir] = ChannelManager(rec.state["context"])
@@ -354,17 +357,13 @@ def generate_rolling_sub_network(
 
 
 @generate_ir_sub_network.register(FixedSizeRolling)
-def _(
-    ir: FixedSizeRolling, rec: SubNetGenerator
-) -> tuple[dict[IR, list[Any]], dict[IR, ChannelManager]]:
+def _(ir: FixedSizeRolling, rec: SubNetGenerator) -> SubNetwork:
     """Generate sub-network for fixed-size rolling expressions."""
     return generate_rolling_sub_network(ir, rec)
 
 
 @generate_ir_sub_network.register(Rolling)
-def _(
-    ir: Rolling, rec: SubNetGenerator
-) -> tuple[dict[IR, list[Any]], dict[IR, ChannelManager]]:
+def _(ir: Rolling, rec: SubNetGenerator) -> SubNetwork:
     """Generate sub-network for a Rolling operation."""
     if len(ir.keys) > 0 or ir.zlice is not None:
         return generate_ir_sub_network.dispatch(IR)(ir, rec)

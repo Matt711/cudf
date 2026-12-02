@@ -7,7 +7,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 from functools import cached_property
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from cudf_streaming.channel_metadata import ChannelMetadata
 from cudf_streaming.table_chunk import (
@@ -43,8 +43,11 @@ if TYPE_CHECKING:
     from rapidsmpf.streaming.core.channel import Channel
     from rapidsmpf.streaming.core.context import Context
 
-    from cudf_polars.dsl.ir import IR, IRExecutionContext
-    from cudf_polars.streaming.actor_graph.dispatch import SubNetGenerator
+    from cudf_polars.dsl.ir import IRExecutionContext
+    from cudf_polars.streaming.actor_graph.dispatch import (
+        SubNetGenerator,
+        SubNetwork,
+    )
 
 
 @dataclass(frozen=True)
@@ -439,9 +442,7 @@ async def union_node(
 
 
 @generate_ir_sub_network.register(Union)
-def _(
-    ir: Union, rec: SubNetGenerator
-) -> tuple[dict[IR, list[Any]], dict[IR, ChannelManager]]:
+def _(ir: Union, rec: SubNetGenerator) -> SubNetwork:
     # Union operation.
     # Unordered (or single-rank) unions pass child chunks through in channel
     # order; ordered multi-rank unions route chunks so the global order is

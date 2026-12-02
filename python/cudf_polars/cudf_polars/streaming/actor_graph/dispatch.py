@@ -6,15 +6,16 @@ from __future__ import annotations
 
 import dataclasses
 from functools import singledispatch
-from typing import TYPE_CHECKING, Any, NamedTuple, TypedDict
+from typing import TYPE_CHECKING, NamedTuple, TypedDict
 
 from cudf_polars.typing import GenericTransformer
 
 if TYPE_CHECKING:
     import uuid
-    from collections.abc import MutableMapping
+    from collections.abc import Awaitable, MutableMapping
 
     from rapidsmpf.communicator.communicator import Communicator
+    from rapidsmpf.streaming.core.actor import CppActor
     from rapidsmpf.streaming.core.context import Context
 
     import cudf_polars.quent._context
@@ -121,16 +122,18 @@ def ir_context_for_node(rec: SubNetGenerator, ir: IR) -> IRExecutionContext:
     return ir_context
 
 
-type SubNetGenerator = GenericTransformer[
-    "IR", "tuple[dict[IR, list[Any]], dict[IR, ChannelManager]]", GenState
-]
+type Actor = CppActor | Awaitable[None]
+"""A streaming-network actor."""
+
+type SubNetwork = tuple[dict[IR, list[Actor]], dict[IR, ChannelManager]]
+"""Actors and output channel managers for a streaming sub-network."""
+
+type SubNetGenerator = GenericTransformer["IR", "SubNetwork", GenState]
 """Protocol for Generating a streaming sub-network."""
 
 
 @singledispatch
-def generate_ir_sub_network(
-    ir: IR, rec: SubNetGenerator
-) -> tuple[dict[IR, list[Any]], dict[IR, ChannelManager]]:
+def generate_ir_sub_network(ir: IR, rec: SubNetGenerator) -> SubNetwork:
     """
     Generate a sub-network for the RapidsMPF streaming runtime.
 

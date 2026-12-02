@@ -7,7 +7,7 @@ from __future__ import annotations
 import dataclasses
 import uuid
 from collections import defaultdict
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from rapidsmpf.streaming.core.leaf_actor import pull_from_channel
 
@@ -43,6 +43,7 @@ if TYPE_CHECKING:
     import cudf_polars.quent._context
     from cudf_polars.dsl.ir import IR, IRExecutionContext
     from cudf_polars.streaming.actor_graph.dispatch import (
+        Actor,
         GenState,
         SubNetGenerator,
     )
@@ -219,7 +220,7 @@ def generate_network(
     quent_operator_map: dict[IR, uuid.UUID] | None = None,
     quent_query_worker_state: cudf_polars.quent._context.QuentQueryWorkerState
     | None = None,
-) -> tuple[list[Any], DeferredMessages[Any]]:
+) -> tuple[list[Actor], DeferredMessages[TableChunk]]:
     """
     Translate the IR graph to a RapidsMPF streaming network.
 
@@ -308,7 +309,9 @@ def generate_network(
     output_node, output = pull_from_channel(context, ch_in=ch_final_data)
 
     # Flatten the nodes dictionary into a list for run_actor_network
-    nodes: list[Any] = [node for node_list in nodes_dict.values() for node in node_list]
+    nodes: list[Actor] = [
+        node for node_list in nodes_dict.values() for node in node_list
+    ]
     nodes.extend([drain_node, output_node])
 
     # Return network and output hook

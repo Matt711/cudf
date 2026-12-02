@@ -40,7 +40,7 @@ Forward + return shuffle (non-decomposable aggregations)
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, ClassVar, cast
+from typing import TYPE_CHECKING, ClassVar, cast
 
 import polars as pl
 
@@ -105,8 +105,12 @@ if TYPE_CHECKING:
     from rmm.pylibrmm.stream import Stream
 
     from cudf_polars.dsl.expr import Col
-    from cudf_polars.dsl.ir import IR, GroupBy, IRExecutionContext, Select
-    from cudf_polars.streaming.actor_graph.dispatch import SubNetGenerator
+    from cudf_polars.dsl.ir import GroupBy, IRExecutionContext, Select
+    from cudf_polars.streaming.actor_graph.dispatch import (
+        SubNetGenerator,
+        SubNetwork,
+    )
+    from cudf_polars.streaming.actor_graph.tracing import ActorTracer
     from cudf_polars.streaming.actor_graph.utils import TableSizeStats
 
 
@@ -143,7 +147,7 @@ def _broadcast_gw_sync(
     global_agg_df: DataFrame,
     key_names: tuple[str, ...],
     stream: Stream,
-) -> Any:
+) -> Column:
     """Broadcast the global aggregate for one GroupedWindow back to row positions."""
     by_exprs = gw.children[: gw.by_count]
     by_cols = broadcast(
@@ -269,7 +273,7 @@ def _append_origin_stamps(
     chunk_index: int,
     origin_rank: int,
     stream: Stream,
-    br: Any,
+    br: BufferResource,
 ) -> TableChunk:
     """Append (chunk_index, position, rank) stamp columns to *chunk*."""
     table = chunk.table_view()
@@ -341,7 +345,7 @@ def _evaluate_window_with_stamps(
 
 def _split_off_origin_rank(
     result: DataFrame,
-    br: Any,
+    br: BufferResource,
 ) -> tuple[TableChunk, TableChunk] | None:
     """
     Split the origin-rank stamp off the evaluated result.
@@ -375,7 +379,7 @@ async def _allgather_and_broadcast(
     ch_in: Channel[TableChunk],
     ch_out: Channel[TableChunk],
     metadata_in: ChannelMetadata,
-    tracer: Any,
+    tracer: ActorTracer | None,
     collective_id: int,
     plan: _ScalarOverPlan,
 ) -> None:
@@ -614,7 +618,7 @@ async def _reassemble_input_chunks(
     return_shuffle: ShuffleManager,
     sequence_numbers: list[int],
     ir: Over,
-    tracer: Any,
+    tracer: ActorTracer | None,
 ) -> None:
     """Emit one output chunk per input chunk, in original order."""
     n_chunks = len(sequence_numbers)
@@ -681,7 +685,7 @@ async def _shuffle_and_reassemble(
     ch_in: Channel[TableChunk],
     ch_out: Channel[TableChunk],
     metadata_in: ChannelMetadata,
-    tracer: Any,
+    tracer: ActorTracer | None,
     size_collective_id: int,
     forward_shuffle_collective_id: int,
     return_shuffle_collective_id: int,
@@ -887,9 +891,7 @@ async def over_actor(
 
 
 @generate_ir_sub_network.register(Over)
-def _(
-    ir: Over, rec: SubNetGenerator
-) -> tuple[dict[IR, list[Any]], dict[IR, ChannelManager]]:
+def _(ir: Over, rec: SubNetGenerator) -> SubNetwork:
     executor = rec.state["config_options"].executor
     actors, channels = process_children(ir, rec)
     channels[ir] = ChannelManager(rec.state["context"])

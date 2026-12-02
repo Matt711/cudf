@@ -11,7 +11,7 @@ import functools
 import os
 from itertools import groupby
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TypeGuard
+from typing import TYPE_CHECKING, TypeGuard
 
 import pylibcudf as plc
 
@@ -48,7 +48,8 @@ if TYPE_CHECKING:
     from cudf_polars.dsl.expressions.base import Expr
     from cudf_polars.dsl.ir import IR
     from cudf_polars.streaming.base import PartitionInfo, StatsCollector
-    from cudf_polars.utils.config import StreamingExecutor
+    from cudf_polars.typing import Schema
+    from cudf_polars.utils.config import InMemoryExecutor, StreamingExecutor
 
 
 @dataclasses.dataclass
@@ -108,7 +109,7 @@ def explain_query(
         # we only shut down the executor if we created it.
         cm = contextlib.nullcontext(executor)
 
-    config: ConfigOptions[Any] = ConfigOptions.from_polars_engine(engine)
+    config = ConfigOptions.from_polars_engine(engine)
     ir = Translator(q._ldf.visit(), engine).translate_ir()
 
     if physical:
@@ -140,7 +141,7 @@ def collect_partition_plan(
 
     Deduplicates scans that appear multiple times due to subquery structure.
     """
-    config: ConfigOptions[Any] = ConfigOptions.from_polars_engine(engine)
+    config = ConfigOptions.from_polars_engine(engine)
     ir = Translator(q._ldf.visit(), engine).translate_ir()
 
     with concurrent.futures.ThreadPoolExecutor(
@@ -151,7 +152,7 @@ def collect_partition_plan(
     lowered_ir = lowered.lowered
     partition_info = lowered.partition_info
 
-    seen: set[tuple[Any, ...]] = set()
+    seen: set[tuple[tuple[str, ...], tuple[str, ...]]] = set()
     rows: list[PartitionPlanRow] = []
 
     for node in traversal([lowered_ir]):
@@ -359,13 +360,13 @@ def _repr_ir_tree(
     )
 
 
-def _is_streaming(
-    config: ConfigOptions[Any],
+def _is_streaming[E: (StreamingExecutor, InMemoryExecutor)](
+    config: ConfigOptions[E],
 ) -> TypeGuard[ConfigOptions[StreamingExecutor]]:
     return bool(config.executor.name == "streaming")
 
 
-def _repr_schema(schema: tuple[Any, ...] | None) -> str:
+def _repr_schema(schema: tuple[str, ...] | None) -> str:
     if schema is None:
         return ""  # pragma: no cover; no test yet
     names = tuple(schema)
@@ -375,7 +376,7 @@ def _repr_schema(schema: tuple[Any, ...] | None) -> str:
 
 
 def _repr_header(
-    offset: str, label: str, schema: tuple[Any, ...] | dict[str, Any] | None
+    offset: str, label: str, schema: Schema | tuple[str, ...] | None
 ) -> str:
     return f"{offset}{label}{_repr_schema(tuple(schema) if schema is not None else None)}\n"
 

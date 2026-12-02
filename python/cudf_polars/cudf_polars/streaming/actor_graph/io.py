@@ -10,7 +10,7 @@ import functools
 import io
 import math
 from contextlib import nullcontext
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 
 import polars as pl
 from polars.io.plugins import IOSourceScanFunction
@@ -66,7 +66,11 @@ if TYPE_CHECKING:
     from rapidsmpf.streaming.core.context import Context
 
     from cudf_polars.dsl.ir import IR, IRExecutionContext
-    from cudf_polars.streaming.actor_graph.dispatch import SubNetGenerator
+    from cudf_polars.streaming.actor_graph.dispatch import (
+        Actor,
+        SubNetGenerator,
+        SubNetwork,
+    )
     from cudf_polars.streaming.actor_graph.tracing import ActorTracer
     from cudf_polars.streaming.base import (
         IOPartitionPlan,
@@ -337,9 +341,7 @@ async def dataframescan_node(
 
 
 @generate_ir_sub_network.register(DataFrameScan)
-def _(
-    ir: DataFrameScan, rec: SubNetGenerator
-) -> tuple[dict[IR, list[Any]], dict[IR, ChannelManager]]:
+def _(ir: DataFrameScan, rec: SubNetGenerator) -> SubNetwork:
     config_options = rec.state["config_options"]
     rows_per_partition = config_options.executor.max_rows_per_partition
     num_producers = resolve_max_concurrent_io_tasks(
@@ -351,7 +353,7 @@ def _(
     context = rec.state["context"]
     ir_context = ir_context_for_node(rec, ir)
     channels: dict[IR, ChannelManager] = {ir: ChannelManager(rec.state["context"])}
-    nodes: dict[IR, list[Any]] = {
+    nodes: dict[IR, list[Actor]] = {
         ir: [
             dataframescan_node(
                 context,
@@ -369,7 +371,7 @@ def _(
     return nodes, channels
 
 
-def _find_rank_aware_source(scan_fn: Callable[..., Any]) -> RankAwareSource | None:
+def _find_rank_aware_source(scan_fn: object) -> RankAwareSource | None:
     """
     Return the :class:`RankAwareSource` registered by a Polars IO source function.
 
@@ -541,13 +543,11 @@ async def python_scan_node(
 
 
 @generate_ir_sub_network.register(PythonScan)
-def _(
-    ir: PythonScan, rec: SubNetGenerator
-) -> tuple[dict[IR, list[Any]], dict[IR, ChannelManager]]:
+def _(ir: PythonScan, rec: SubNetGenerator) -> SubNetwork:
     context = rec.state["context"]
     ir_context = ir_context_for_node(rec, ir)
     channels: dict[IR, ChannelManager] = {ir: ChannelManager(context)}
-    nodes: dict[IR, list[Any]] = {
+    nodes: dict[IR, list[Actor]] = {
         ir: [
             python_scan_node(
                 context,
@@ -770,9 +770,7 @@ async def scan_node(
 
 
 @generate_ir_sub_network.register(StreamingScan)
-def _(
-    ir: StreamingScan, rec: SubNetGenerator
-) -> tuple[dict[IR, list[Any]], dict[IR, ChannelManager]]:
+def _(ir: StreamingScan, rec: SubNetGenerator) -> SubNetwork:
     config_options = rec.state["config_options"]
     executor = config_options.executor
     partition_info = rec.state["partition_info"][ir]
@@ -788,7 +786,7 @@ def _(
     dynamic_planning = executor.dynamic_planning
 
     ch_out = channels[ir].reserve_input_slot()
-    nodes: dict[IR, list[Any]] = {}
+    nodes: dict[IR, list[Actor]] = {}
 
     nodes[ir] = [
         scan_node(
@@ -964,9 +962,7 @@ async def callback_sink_actor(
 
 
 @generate_ir_sub_network.register(CallbackSink)
-def _(
-    ir: CallbackSink, rec: SubNetGenerator
-) -> tuple[dict[IR, list[Any]], dict[IR, ChannelManager]]:
+def _(ir: CallbackSink, rec: SubNetGenerator) -> SubNetwork:
     nodes, channels = process_children(ir, rec)
     channels[ir] = ChannelManager(rec.state["context"])
     parallel = (
@@ -1129,9 +1125,7 @@ async def sink_node(
 
 
 @generate_ir_sub_network.register(StreamingSink)
-def _(
-    ir: StreamingSink, rec: SubNetGenerator
-) -> tuple[dict[IR, list[Any]], dict[IR, ChannelManager]]:
+def _(ir: StreamingSink, rec: SubNetGenerator) -> SubNetwork:
     """Generate network for StreamingSink node."""
     nodes, channels = process_children(ir, rec)
     channels[ir] = ChannelManager(rec.state["context"])

@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import pylibcudf as plc
 from cudf_streaming.channel_metadata import (
@@ -25,7 +25,6 @@ from rapidsmpf.memory.memory_reservation import opaque_memory_usage
 from rapidsmpf.streaming.core.actor import define_actor
 from rapidsmpf.streaming.core.context import Context
 
-from cudf_polars.containers import DataType
 from cudf_polars.dsl.expr import Col, NamedExpr
 from cudf_polars.dsl.ir import IR, Distinct, GroupBy, Select, Sort
 from cudf_polars.dsl.utils.naming import names_to_indices, unique_names
@@ -78,7 +77,10 @@ if TYPE_CHECKING:
     from rmm.pylibrmm.stream import Stream
 
     from cudf_polars.dsl.ir import IRExecutionContext
-    from cudf_polars.streaming.actor_graph.dispatch import SubNetGenerator
+    from cudf_polars.streaming.actor_graph.dispatch import (
+        SubNetGenerator,
+        SubNetwork,
+    )
     from cudf_polars.streaming.actor_graph.partitioning import PartitioningLevel
     from cudf_polars.streaming.actor_graph.tracing import ActorTracer
     from cudf_polars.typing import Schema
@@ -1074,7 +1076,7 @@ class _OrderedGroupBy:
 
 def _enforce_schema(
     chunk: TableChunk,
-    canonical_schema: dict[str, Any],
+    canonical_schema: Schema,
     br: BufferResource,
 ) -> TableChunk:
     """Enforce the canonical schema of a TableChunk."""
@@ -1090,7 +1092,7 @@ def _enforce_schema(
     needs_cast = False
     for col, name in zip(cols, names, strict=True):
         dt = canonical_schema[name]
-        target_plc = (dt if isinstance(dt, DataType) else DataType(dt)).plc_type
+        target_plc = dt.plc_type
         target_plcs.append(target_plc)
         if col.type().id() != target_plc.id():
             needs_cast = True
@@ -1488,9 +1490,7 @@ async def groupby_actor(
 
 @generate_ir_sub_network.register(GroupBy)
 @generate_ir_sub_network.register(Distinct)
-def _(
-    ir: GroupBy | Distinct, rec: SubNetGenerator
-) -> tuple[dict[IR, list[Any]], dict[IR, ChannelManager]]:
+def _(ir: GroupBy | Distinct, rec: SubNetGenerator) -> SubNetwork:
     """Generate sub-network for GroupBy or Distinct operation."""
     config_options = rec.state["config_options"]
     assert config_options.executor.name == "streaming"

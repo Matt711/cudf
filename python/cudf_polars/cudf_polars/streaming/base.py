@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import enum
 from enum import IntEnum
-from typing import TYPE_CHECKING, Any, Literal, Protocol, TypedDict
+from typing import TYPE_CHECKING, Literal, Protocol, TypedDict
 
 from cudf_polars.dsl.traversal import traversal
 
@@ -39,7 +39,7 @@ class PartitionInfo:
         self.partitioned_on = partitioned_on
         self.io_plan = io_plan
 
-    def __rich_repr__(self) -> Generator[Any, None, None]:
+    def __rich_repr__(self) -> Generator[tuple[str, object], None, None]:
         """Formatting for rich.pretty.pprint."""
         yield "count", self.count
         yield "partitioned_on", self.partitioned_on

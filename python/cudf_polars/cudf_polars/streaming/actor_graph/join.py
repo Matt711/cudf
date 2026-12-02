@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from functools import partial
-from typing import TYPE_CHECKING, Any, Literal, assert_never
+from typing import TYPE_CHECKING, Literal, assert_never
 
 from cudf_streaming import CardinalityEstimator
 from cudf_streaming.channel_metadata import (
@@ -97,7 +97,10 @@ if TYPE_CHECKING:
 
     from cudf_polars.dsl.expr import NamedExpr
     from cudf_polars.dsl.ir import IR, IRExecutionContext
-    from cudf_polars.streaming.actor_graph.dispatch import SubNetGenerator
+    from cudf_polars.streaming.actor_graph.dispatch import (
+        SubNetGenerator,
+        SubNetwork,
+    )
     from cudf_polars.streaming.actor_graph.join_planning import JoinInput
     from cudf_polars.streaming.actor_graph.prefilter import (
         PrefilterDecision,
@@ -2122,9 +2125,7 @@ def _forward_join_partitioning(
 
 @generate_ir_sub_network.register(Join)
 @generate_ir_sub_network.register(JoinWithPrefilter)
-def _(
-    ir: Join | JoinWithPrefilter, rec: SubNetGenerator
-) -> tuple[dict[IR, list[Any]], dict[IR, ChannelManager]]:
+def _(ir: Join | JoinWithPrefilter, rec: SubNetGenerator) -> SubNetwork:
     # Join operation.
     left, right, *prefilter_domains = ir.children
     partition_info = rec.state["partition_info"]
