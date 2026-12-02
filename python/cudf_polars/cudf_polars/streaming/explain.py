@@ -11,7 +11,7 @@ import functools
 import os
 from itertools import groupby
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeGuard
 
 import pylibcudf as plc
 
@@ -108,7 +108,7 @@ def explain_query(
         # we only shut down the executor if we created it.
         cm = contextlib.nullcontext(executor)
 
-    config = ConfigOptions.from_polars_engine(engine)
+    config: ConfigOptions[Any] = ConfigOptions.from_polars_engine(engine)
     ir = Translator(q._ldf.visit(), engine).translate_ir()
 
     if physical:
@@ -119,7 +119,7 @@ def explain_query(
             lowered.lowered, lowered.partition_info, stats=stats, config=config
         )
     else:
-        if config.executor.name == "streaming":
+        if _is_streaming(config):
             # Include row-count statistics for the logical plan
             with cm:
                 stats = collect_statistics(ir, config, executor)
@@ -140,7 +140,7 @@ def collect_partition_plan(
 
     Deduplicates scans that appear multiple times due to subquery structure.
     """
-    config = ConfigOptions.from_polars_engine(engine)
+    config: ConfigOptions[Any] = ConfigOptions.from_polars_engine(engine)
     ir = Translator(q._ldf.visit(), engine).translate_ir()
 
     with concurrent.futures.ThreadPoolExecutor(
@@ -357,6 +357,12 @@ def _repr_ir_tree(
         else line
         for line, group in groupby(children_strs)
     )
+
+
+def _is_streaming(
+    config: ConfigOptions[Any],
+) -> TypeGuard[ConfigOptions[StreamingExecutor]]:
+    return bool(config.executor.name == "streaming")
 
 
 def _repr_schema(schema: tuple[Any, ...] | None) -> str:

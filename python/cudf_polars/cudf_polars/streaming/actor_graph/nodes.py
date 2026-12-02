@@ -471,6 +471,7 @@ async def fanout_node_unbounded(
                     break
 
                 # Wait for ANY task to complete
+                done: set[asyncio.Task[Any]]
                 done, _ = await asyncio.wait(
                     tasks_to_wait, return_when=asyncio.FIRST_COMPLETED
                 )
@@ -479,7 +480,7 @@ async def fanout_node_unbounded(
                 for task in done:
                     if task is recv_task:
                         # Receive completed
-                        msg = task.result()
+                        msg: Message[TableChunk] | None = task.result()
                         if msg is None:
                             # End of input - mark all outputs as needing drain
                             recv_task = None

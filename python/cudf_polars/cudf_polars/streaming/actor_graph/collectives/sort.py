@@ -554,7 +554,7 @@ async def sort_actor(
             metadata_out = ChannelMetadata(
                 local_count=metadata_in.local_count,
                 partitioning=replace_row_orderings(
-                    metadata_in.partitioning or Partitioning(),
+                    metadata_in.partitioning,
                     (RowOrdering(order_keys, RowOrderingScope.GLOBAL),),
                 ),
                 duplicated=metadata_in.duplicated,

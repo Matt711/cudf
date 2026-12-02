@@ -734,9 +734,7 @@ class _OrderedGroupBy:
         if _has_stable_sorted_agg(ir.agg_requests):
             return None
 
-        row_orderings = (
-            metadata.partitioning.row_orderings if metadata.partitioning else ()
-        )
+        row_orderings = metadata.partitioning.row_orderings
         best: tuple[OrderKey, ...] | None = None
         for row in row_orderings:
             if row.scope != RowOrderingScope.GLOBAL or row.group_keys:

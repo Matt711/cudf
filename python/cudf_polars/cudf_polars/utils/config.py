@@ -1393,11 +1393,12 @@ class StreamingExecutor:
 
         # Handle dynamic_planning.
         # Can be None, dict, or DynamicPlanningOptions
-        if isinstance(self.dynamic_planning, dict):
+        dynamic_planning: object = self.dynamic_planning
+        if isinstance(dynamic_planning, dict):
             object.__setattr__(
                 self,
                 "dynamic_planning",
-                DynamicPlanningOptions(**self.dynamic_planning),
+                DynamicPlanningOptions(**dynamic_planning),
             )
         if (
             (planning := self.dynamic_planning) is not None
@@ -1411,11 +1412,12 @@ class StreamingExecutor:
                     planning, sample_byte_count=self.target_partition_size
                 ),
             )
-        if isinstance(self.join_filter_pushdown, dict):
+        join_filter_pushdown: object = self.join_filter_pushdown
+        if isinstance(join_filter_pushdown, dict):
             object.__setattr__(
                 self,
                 "join_filter_pushdown",
-                JoinFilterPushdownOptions(**self.join_filter_pushdown),
+                JoinFilterPushdownOptions(**join_filter_pushdown),
             )
         if self.join_filter_pushdown is not None and not isinstance(
             self.join_filter_pushdown, JoinFilterPushdownOptions

@@ -414,11 +414,7 @@ def _make_hash_shuffle_metadata(
     """
     nranks = comm.nranks
     if nranks == 1:
-        inter_rank_scheme = (
-            None
-            if metadata_in.partitioning is None
-            else metadata_in.partitioning.inter_rank
-        )
+        inter_rank_scheme = metadata_in.partitioning.inter_rank
         local_scheme: HashScheme | Literal["inherit"] = HashScheme(
             column_indices=key_indices, modulus=modulus
         )
@@ -1239,7 +1235,7 @@ def empty_table_chunk(ir: IR, context: Context, stream: Stream) -> TableChunk:
 
 def _leading_order_keys(metadata: ChannelMetadata | None) -> OrderingMetadata:
     """Return unambiguous leading order keys implied by channel metadata."""
-    if metadata is None or metadata.partitioning is None:
+    if metadata is None:
         return {}
 
     candidates: dict[int, OrderKey | None] = {}

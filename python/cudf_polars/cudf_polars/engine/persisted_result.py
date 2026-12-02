@@ -225,8 +225,8 @@ def _raising(exc: Exception) -> Iterator[pl.DataFrame | DataFrame]:
     """
 
     def gen() -> Iterator[pl.DataFrame | DataFrame]:
+        yield from ()
         raise exc
-        yield  # pragma: no cover - unreachable; makes this a generator
 
     return gen()
 

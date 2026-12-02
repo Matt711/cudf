@@ -70,6 +70,12 @@ _bind_lock = threading.Lock()
 _bind_done = False
 
 
+def _is_bound() -> bool:
+    # Read through a function so a check made under the lock is not narrowed
+    # by the check made before it.
+    return _bind_done
+
+
 def bind_to_gpu(policy: HardwareBindingPolicy) -> None:
     """
     Bind the calling process to resources topologically close to a GPU.
@@ -93,10 +99,10 @@ def bind_to_gpu(policy: HardwareBindingPolicy) -> None:
     if policy.skip_under_rrun and bootstrap.is_running_with_rrun():
         return
     if policy.enable_once:
-        if _bind_done:
+        if _is_bound():
             return
         with _bind_lock:
-            if _bind_done:
+            if _is_bound():
                 return
             _do_bind(policy)
             _bind_done = True

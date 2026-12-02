@@ -147,8 +147,6 @@ def _extract_boundaries_from_endpoint_rows(
 
 def _metadata_has_ordering(metadata: ChannelMetadata, keys: Sequence[OrderKey]) -> bool:
     """Return whether metadata already has compatible ordering."""
-    if metadata.partitioning is None:
-        return False
     scheme = metadata.partitioning.inter_rank
     keys = tuple(keys)
     # Exact metadata is always useful. Prefix metadata is only enough for a
@@ -382,7 +380,7 @@ async def ensure_ordering_metadata(
     """Forward a channel, extracting single-rank boundaries when needed."""
     metadata = await recv_metadata(ch_in, context)
     if order_keys:
-        partitioning = metadata.partitioning or Partitioning()
+        partitioning = metadata.partitioning
         metadata = ChannelMetadata(
             local_count=metadata.local_count,
             partitioning=add_row_ordering(

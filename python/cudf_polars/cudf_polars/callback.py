@@ -197,7 +197,7 @@ def set_memory_resource(
 
 
 # libcudf doesn't support executing on multiple devices from within the same process.
-SEEN_DEVICE = None
+SEEN_DEVICE: int | None = None
 SEEN_DEVICE_LOCK = Lock()
 
 
