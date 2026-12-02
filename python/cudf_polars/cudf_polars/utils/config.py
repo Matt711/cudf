@@ -162,7 +162,7 @@ def _env_get_int(name: str, default: int) -> int:
 
 
 @functools.cache
-def get_device_handle() -> Any:
+def get_device_handle() -> object:
     # Gets called for each IR.do_evaluate node, so we'll cache it.
     import pynvml
 
@@ -272,18 +272,22 @@ def _make_default_factory[T, DefaultT](
     return default_factory
 
 
-def resolve_kvikio_statistics(executor_options: dict[str, Any]) -> bool:
+def _as_int(value: object) -> int:
+    return int(cast("str | int", value))
+
+
+def resolve_kvikio_statistics(executor_options: dict[str, object]) -> bool:
     """Resolve whether kvikio I/O statistics are collected, with env var fallback."""
     value = executor_options.get("kvikio_statistics")
     if value is None:
         value = os.environ.get("CUDF_POLARS__EXECUTOR__KVIKIO_STATISTICS")
         if value is None:
             return False
-    return value if isinstance(value, bool) else _bool_converter(value)
+    return value if isinstance(value, bool) else _bool_converter(cast("str", value))
 
 
 def resolve_kvikio_nthreads(
-    executor_options: dict[str, Any],
+    executor_options: dict[str, object],
     *,
     remote_io_backend: kvikio.RemoteIOBackend | None = None,
 ) -> int | None:
@@ -303,7 +307,7 @@ def resolve_kvikio_nthreads(
         "kvikio_nthreads", os.environ.get("CUDF_POLARS__EXECUTOR__KVIKIO_NTHREADS")
     )
     if value is not None:
-        return int(value)
+        return _as_int(value)
     if remote_io_backend is None:
         remote_io_backend = resolve_kvikio_remote_io_backend(executor_options)
     if remote_io_backend == kvikio.RemoteIOBackend.MULTI_POLL:
@@ -312,7 +316,7 @@ def resolve_kvikio_nthreads(
 
 
 def resolve_kvikio_remote_io_backend(
-    executor_options: dict[str, Any],
+    executor_options: dict[str, object],
 ) -> kvikio.RemoteIOBackend:
     """Resolve the kvikio remote I/O backend from executor options with env var fallback."""
     value = executor_options.get(
@@ -327,7 +331,7 @@ def resolve_kvikio_remote_io_backend(
     return kvikio.RemoteIOBackend[str(value).upper()]
 
 
-def resolve_kvikio_bounce_buffer_bytes(executor_options: dict[str, Any]) -> int:
+def resolve_kvikio_bounce_buffer_bytes(executor_options: dict[str, object]) -> int:
     """
     Resolve the kvikio bounce buffer size, in bytes, with env var fallback.
 
@@ -337,7 +341,7 @@ def resolve_kvikio_bounce_buffer_bytes(executor_options: dict[str, Any]) -> int:
     under both ``MULTI_POLL`` and ``EASY_THREADPOOL``), so it applies
     regardless of the active remote I/O backend.
     """
-    return int(
+    return _as_int(
         executor_options.get(
             "kvikio_bounce_buffer_bytes",
             os.environ.get(
@@ -349,7 +353,7 @@ def resolve_kvikio_bounce_buffer_bytes(executor_options: dict[str, Any]) -> int:
 
 
 def resolve_kvikio_task_size(
-    executor_options: dict[str, Any],
+    executor_options: dict[str, object],
     *,
     remote_io_backend: kvikio.RemoteIOBackend | None = None,
 ) -> int:
@@ -369,7 +373,7 @@ def resolve_kvikio_task_size(
         if remote_io_backend == kvikio.RemoteIOBackend.MULTI_POLL
         else 64 * 1024 * 1024
     )
-    return int(
+    return _as_int(
         executor_options.get(
             "kvikio_task_size",
             os.environ.get(
@@ -380,9 +384,9 @@ def resolve_kvikio_task_size(
     )
 
 
-def resolve_kvikio_reactor_count(executor_options: dict[str, Any]) -> int:
+def resolve_kvikio_reactor_count(executor_options: dict[str, object]) -> int:
     """Resolve the number of MULTI_POLL reactor threads, with env var fallback."""
-    return int(
+    return _as_int(
         executor_options.get(
             "kvikio_reactor_count",
             os.environ.get(
@@ -393,9 +397,9 @@ def resolve_kvikio_reactor_count(executor_options: dict[str, Any]) -> int:
     )
 
 
-def resolve_kvikio_request_ceiling(executor_options: dict[str, Any]) -> int:
+def resolve_kvikio_request_ceiling(executor_options: dict[str, object]) -> int:
     """Resolve the MULTI_POLL concurrent-request ceiling, with env var fallback."""
-    return int(
+    return _as_int(
         executor_options.get(
             "kvikio_request_ceiling",
             os.environ.get(
@@ -406,7 +410,9 @@ def resolve_kvikio_request_ceiling(executor_options: dict[str, Any]) -> int:
     )
 
 
-def resolve_kvikio_executor_options(executor_options: dict[str, Any]) -> dict[str, Any]:
+def resolve_kvikio_executor_options(
+    executor_options: dict[str, object],
+) -> dict[str, object]:
     """
     Resolve every ``kvikio_*`` executor option in place, via ``setdefault``.
 
@@ -502,14 +508,14 @@ def configure_kvikio(
     pylibcudf.utils._set_up_kvikio(nthreads)
     if task_size is None:
         task_size = resolve_kvikio_task_size({}, remote_io_backend=remote_io_backend)
-    settings: dict[str, Any] = {
+    settings: dict[str, object] = {
         "remote_io_backend": remote_io_backend,
         "task_size": task_size,
         # Sizes the host staging buffer for device-memory transfers. This applies
         # to local and remote I/O under both backends, so it is always set.
         "bounce_buffer_size": bounce_buffer_bytes,
     }
-    reactor_settings: dict[str, Any] = {}
+    reactor_settings: dict[str, object] = {}
     if remote_io_backend == kvikio.RemoteIOBackend.MULTI_POLL:
         # The MULTI_POLL backend ignores kvikio's EASY_THREADPOOL thread pool for
         # remote I/O, so num_threads is not configured here. Local I/O still uses
@@ -561,7 +567,7 @@ def _quent_context_converter(v: str) -> QuentConfig | None:
 
 
 def resolve_quent_context(
-    executor_options: dict[str, Any],
+    executor_options: dict[str, object],
 ) -> QuentConfig | None:
     """Resolve the Quent context, preserving an explicitly supplied value."""
     if "quent_context" in executor_options:
@@ -913,7 +919,7 @@ class MemoryResourceConfig:
             default=None,  # type: ignore[assignment]
         )
     )
-    options: dict[str, Any] | None = dataclasses.field(
+    options: dict[str, object] | None = dataclasses.field(
         default_factory=_make_default_factory(
             f"{_env_prefix}__OPTIONS",
             json.loads,
@@ -931,18 +937,18 @@ class MemoryResourceConfig:
         """Create a memory resource from the configuration."""
 
         def create_mr(
-            qualname: str, options: dict[str, Any] | None
+            qualname: str, options: dict[str, object] | None
         ) -> rmm.mr.DeviceMemoryResource:
             module_name, class_name = qualname.rsplit(".", 1)
             module = importlib.import_module(module_name)
             cls: type[rmm.mr.DeviceMemoryResource] = getattr(module, class_name)
             return cls(**options or {})
 
-        def process_options(opts: dict[str, Any] | None) -> dict[str, Any]:
+        def process_options(opts: dict[str, object] | None) -> dict[str, object]:
             if opts is None:
                 return {}
 
-            processed = {}
+            processed: dict[str, object] = {}
             for key, value in opts.items():
                 if isinstance(value, dict) and "qualname" in value:
                     # This is a nested memory resource config
@@ -1069,7 +1075,7 @@ class DaskContext:
     rapidsmpf_id: str
     quent_controller_runtime: QuentControllerRuntime | None
     owned_client: distributed.Client | None = None
-    owned_cluster: Any | None = None
+    owned_cluster: object | None = None
 
 
 @dataclasses.dataclass(frozen=True, eq=True)
@@ -1592,7 +1598,7 @@ class ConfigOptions[ExecutorType: (StreamingExecutor, InMemoryExecutor)]:
     memory_resource_config: MemoryResourceConfig | None = None
 
     @staticmethod
-    def dict_factory(items: list[tuple[str, Any]]) -> dict[str, Any]:
+    def dict_factory(items: list[tuple[str, object]]) -> dict[str, Any]:
         """
         ``dict_factory`` for :func:`dataclasses.asdict`.
 

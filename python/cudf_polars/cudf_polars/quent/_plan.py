@@ -9,7 +9,7 @@ import functools
 import json
 import os
 import uuid
-from typing import TYPE_CHECKING, Any, Literal, Protocol, TypeVar
+from typing import TYPE_CHECKING, Literal, Protocol, TypeVar
 
 from cudf_polars.dsl.expressions.base import Col, NamedExpr
 from cudf_polars.dsl.expressions.binaryop import BinOp
@@ -50,12 +50,23 @@ class DetailsEmitter(Protocol[DetailsT_contra]):
 
 
 type OperatorDetails[DetailsT] = tuple[DetailsEmitter[DetailsT], DetailsT]
+type AnyOperatorDetails = (
+    OperatorDetails[quent_bindings.ColumnsDetailsDict]
+    | OperatorDetails[quent_bindings.FilterDetailsDict]
+    | OperatorDetails[quent_bindings.JoinDetailsDict]
+    | OperatorDetails[quent_bindings.JoinWithPrefilterDetailsDict]
+    | OperatorDetails[quent_bindings.KeysDetailsDict]
+    | OperatorDetails[quent_bindings.PushdownFilterHintDetailsDict]
+    | OperatorDetails[quent_bindings.ScanDetailsDict]
+    | OperatorDetails[quent_bindings.SortDetailsDict]
+    | OperatorDetails[quent_bindings.StreamingScanDetailsDict]
+)
 
 
 @functools.singledispatch
 def _operator_details(
     node: IR, operator: quent_bindings.OperatorHandle
-) -> OperatorDetails[Any] | None:
+) -> AnyOperatorDetails | None:
     """
     Build the specific emitter and details dictionary for an operator.
 
@@ -203,7 +214,7 @@ def _emit_operator_details(node: IR, operator: quent_bindings.OperatorHandle) ->
     details = _operator_details(node, operator)
     if details is not None:
         emit, values = details
-        emit(values=values)
+        emit(values=values)  # type: ignore[arg-type]
 
 
 def _join_details(node: Join) -> quent_bindings.JoinDetailsDict:
@@ -239,7 +250,7 @@ def _json_expr(expr: Expr | NamedExpr | None) -> str | None:
     )
 
 
-def _serialize_expr(expr: Expr | NamedExpr) -> dict[str, Any]:
+def _serialize_expr(expr: Expr | NamedExpr) -> dict[str, object]:
     match expr:
         case NamedExpr(name=name, value=value):
             return {"type": "NamedExpr", "name": name, "value": _serialize_expr(value)}

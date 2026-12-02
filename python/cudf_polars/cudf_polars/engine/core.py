@@ -12,7 +12,7 @@ import socket
 import threading
 import uuid
 import weakref
-from typing import TYPE_CHECKING, Any, ClassVar, Self, TypeVar
+from typing import TYPE_CHECKING, ClassVar, Self, TypeVar, cast
 
 import cuda.core
 import kvikio
@@ -346,8 +346,8 @@ class StreamingEngine(pl.GPUEngine):
         self,
         *,
         nranks: int,
-        executor_options: dict[str, Any],
-        engine_options: dict[str, Any],
+        executor_options: dict[str, object],
+        engine_options: dict[str, object],
         exit_stack: contextlib.ExitStack | None = None,
     ):
         # Refuse to construct if a ``DefaultSingletonEngine`` is alive
@@ -358,7 +358,9 @@ class StreamingEngine(pl.GPUEngine):
 
         check_no_live_default_singleton(self)
         self._nranks = nranks
-        quent_context: QuentConfig | None = executor_options.get("quent_context")
+        quent_context = cast(
+            "QuentConfig | None", executor_options.get("quent_context")
+        )
         self._quent_output_root: Path | None = (
             quent_context.run_root if quent_context is not None else None
         )
@@ -382,7 +384,7 @@ class StreamingEngine(pl.GPUEngine):
         super().__init__(
             executor="streaming",
             executor_options=executor_options,
-            **engine_options,
+            **engine_options,  # type: ignore[arg-type]
         )
         if nranks > 1 and not allow_gpu_sharing:
             uuids = [info.gpu_uuid for info in cluster_infos]
@@ -494,8 +496,8 @@ class StreamingEngine(pl.GPUEngine):
         self,
         *,
         rapidsmpf_options: Options | None = None,
-        executor_options: dict[str, Any] | None = None,
-        engine_options: dict[str, Any] | None = None,
+        executor_options: dict[str, object] | None = None,
+        engine_options: dict[str, object] | None = None,
     ) -> None:
         """
         Reset the engine with new options, keeping cluster resources alive.
@@ -602,7 +604,9 @@ class StreamingEngine(pl.GPUEngine):
             f"{type(self).__name__} does not implement _set_quent"
         )
 
-    def _run(self, func: Callable[..., T], *args: Any, **kwargs: Any) -> list[T]:
+    def _run[T, **P](
+        self, func: Callable[P, T], *args: P.args, **kwargs: P.kwargs
+    ) -> list[T]:
         """
         Execute a function on all ranks.
 
@@ -762,8 +766,8 @@ _RESERVED_ENGINE_KEYS: frozenset[str] = frozenset({"memory_resource", "executor"
 
 
 def check_reserved_keys(
-    executor_options: dict[str, Any],
-    engine_options: dict[str, Any],
+    executor_options: dict[str, object],
+    engine_options: dict[str, object],
 ) -> None:
     """
     Raise :exc:`TypeError` if any reserved keys are present in the option dicts.

@@ -48,12 +48,12 @@ def _parse_remote_io_backend(value: str) -> kvikio.RemoteIOBackend:
     return kvikio.RemoteIOBackend[value.upper()]
 
 
-def _opt(
+def _opt[T](
     category: str,
     env_var: str | None = None,
-    coerce: Callable[[str], Any] = str,
-    default: Any = UNSPECIFIED,
-) -> Any:
+    coerce: Callable[[str], T] = str,  # type: ignore[assignment]
+    default: T | Unspecified = UNSPECIFIED,
+) -> T | Unspecified:
     """
     Factory for ``StreamingOptions`` fields with category and env-var metadata.
 
@@ -77,7 +77,7 @@ def _opt(
         built-in default.
     """
 
-    def _default() -> Any:
+    def _default() -> T | Unspecified:
         if env_var:
             raw = os.environ.get(env_var)
             if raw is not None:
@@ -91,8 +91,8 @@ def _opt(
 
 
 def _category_opts(
-    obj: Any, category: str, fallback: dict[str, Any] | None = None
-) -> dict[str, Any]:
+    obj: StreamingOptions, category: str, fallback: dict[str, object] | None = None
+) -> dict[str, object]:
     """Return fields of *obj* in *category*, falling back to *fallback* for UNSPECIFIED fields."""
     result = {}
     for f in dataclasses.fields(obj):
@@ -457,11 +457,11 @@ class StreamingOptions:
     target_partition_size: int | Unspecified = _opt(
         "executor", "CUDF_POLARS__EXECUTOR__TARGET_PARTITION_SIZE", int
     )
-    dynamic_planning: dict[str, Any] | DynamicPlanningOptions | Unspecified | None = (
-        _opt("executor")
-    )
+    dynamic_planning: (
+        dict[str, object] | DynamicPlanningOptions | Unspecified | None
+    ) = _opt("executor")
     join_filter_pushdown: (
-        dict[str, Any] | JoinFilterPushdownOptions | Unspecified | None
+        dict[str, object] | JoinFilterPushdownOptions | Unspecified | None
     ) = _opt("executor")
     sink_to_directory: bool | Unspecified = _opt(
         "executor", "CUDF_POLARS__EXECUTOR__SINK_TO_DIRECTORY", parse_boolean
@@ -475,7 +475,7 @@ class StreamingOptions:
 
     # ---- Engine ----
     raise_on_fail: bool | Unspecified = _opt("engine")
-    parquet_options: dict[str, Any] | ParquetOptions | Unspecified = _opt("engine")
+    parquet_options: dict[str, object] | ParquetOptions | Unspecified = _opt("engine")
     memory_resource_config: MemoryResourceConfig | Unspecified = _opt("engine")
     hardware_binding: HardwareBindingPolicy | Unspecified = _opt(
         "engine", "CUDF_POLARS__HARDWARE_BINDING", _parse_hardware_binding
@@ -501,7 +501,7 @@ class StreamingOptions:
             {k: str(v) for k, v in _category_opts(self, "rapidsmpf").items()}
         )
 
-    def to_executor_options(self) -> dict[str, Any]:
+    def to_executor_options(self) -> dict[str, object]:
         """
         Build a ``StreamingExecutor`` kwargs dict from the executor fields.
 
@@ -521,7 +521,7 @@ class StreamingOptions:
         """
         return _category_opts(self, "engine")
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> dict[str, object]:
         """
         Return all explicitly-set fields as a plain dictionary.
 
@@ -552,7 +552,7 @@ class StreamingOptions:
     # ------------------------------------------------------------------
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> StreamingOptions:
+    def from_dict(cls, data: dict[str, object]) -> StreamingOptions:
         """
         Build a :class:`StreamingOptions` from a plain dictionary.
 
@@ -578,7 +578,7 @@ class StreamingOptions:
         >>> StreamingOptions.from_dict({})  # all fields UNSPECIFIED
         StreamingOptions(...)
         """
-        return cls(**{k: (UNSPECIFIED if v is None else v) for k, v in data.items()})
+        return cls(**{k: (UNSPECIFIED if v is None else v) for k, v in data.items()})  # type: ignore[arg-type]
 
     @classmethod
     def _from_argparse(cls, args: argparse.Namespace) -> StreamingOptions:
@@ -608,7 +608,7 @@ class StreamingOptions:
         >>> opts = StreamingOptions._from_argparse(parser.parse_args([]))
         """
 
-        def _get(attr: str) -> Any:
+        def _get(attr: str) -> object:
             """Return the attr value, or UNSPECIFIED if absent or None."""
             v = getattr(args, attr, None)
             return UNSPECIFIED if v is None else v
@@ -619,7 +619,7 @@ class StreamingOptions:
         # An explicit True must be preserved (not UNSPECIFIED), otherwise an
         # env var disabling dynamic planning would silently override it.
         dyn = getattr(args, "dynamic_planning", None)
-        dynamic_planning: Any = (
+        dynamic_planning: DynamicPlanningOptions | Unspecified | None = (
             UNSPECIFIED
             if dyn is None
             else None
@@ -646,7 +646,7 @@ class StreamingOptions:
             "target_partition_size": target_partition_size,
             "dynamic_planning": dynamic_planning,
         }
-        kwargs: dict[str, Any] = {
+        kwargs: dict[str, object] = {
             f.name: special_cased.get(
                 f.name, _get(cli_dest_overrides.get(f.name, f.name))
             )
@@ -656,7 +656,7 @@ class StreamingOptions:
         # each field's own default_factory (env var, then built-in default)
         # runs instead of being short-circuited.
         return cls(
-            **{k: v for k, v in kwargs.items() if not isinstance(v, Unspecified)}
+            **{k: v for k, v in kwargs.items() if not isinstance(v, Unspecified)}  # type: ignore[arg-type]
         )
 
     @staticmethod

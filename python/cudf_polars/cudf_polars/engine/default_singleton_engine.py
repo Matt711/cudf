@@ -9,7 +9,7 @@ import dataclasses
 import threading
 import warnings
 from concurrent.futures import Future
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from rapidsmpf.communicator.single import (
     new_communicator as single_communicator,
@@ -25,10 +25,13 @@ from cudf_polars.engine.spmd import SPMDEngine
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from rapidsmpf.communicator.communicator import Communicator
+    from rapidsmpf.config import Options
+
 __all__ = ["DefaultSingletonEngine", "check_no_live_default_singleton"]
 
 
-def _set_future(fut: Future[Any], fn: Callable[[], Any]) -> bool:
+def _set_future[T](fut: Future[T], fn: Callable[[], T]) -> bool:
     """
     Run ``fn`` and pipe its result or exception into ``fut``.
 
@@ -194,7 +197,7 @@ _state = _SingletonState()
 SHUTDOWN_TIMEOUT_SECONDS: float = 10.0
 
 
-def check_no_live_default_singleton(self_engine: Any) -> None:
+def check_no_live_default_singleton(self_engine: object) -> None:
     """
     Raise if the default singleton engine is alive.
 
@@ -248,8 +251,20 @@ class DefaultSingletonEngine(SPMDEngine):
     >>> result = df.lazy().collect(engine=engine)  # doctest: +SKIP
     """
 
-    def __init__(self, **kwargs: Any) -> None:
-        super().__init__(**kwargs)
+    def __init__(
+        self,
+        *,
+        comm: Communicator | None = None,
+        rapidsmpf_options: Options | None = None,
+        executor_options: dict[str, object] | None = None,
+        engine_options: dict[str, object] | None = None,
+    ) -> None:
+        super().__init__(
+            comm=comm,
+            rapidsmpf_options=rapidsmpf_options,
+            executor_options=executor_options,
+            engine_options=engine_options,
+        )
         # super().__init__ registered self in _active_engines. If another engine
         # is already alive, tear down this just-built rapidsmpf Context ON THIS
         # THREAD before raising. Otherwise, GC of the partially constructed

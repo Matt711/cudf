@@ -11,7 +11,7 @@ import json
 import os
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 
 import cuda.bindings.driver as cuda_driver
 import cuda.core
@@ -83,6 +83,8 @@ from cudf_polars.utils.config import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from torch.distributed import ProcessGroup
 
     import polars as pl
 
@@ -611,8 +613,8 @@ class SPMDEngine(StreamingEngine):
         *,
         comm: Communicator | None = None,
         rapidsmpf_options: Options | None = None,
-        executor_options: dict[str, Any] | None = None,
-        engine_options: dict[str, Any] | None = None,
+        executor_options: dict[str, object] | None = None,
+        engine_options: dict[str, object] | None = None,
     ) -> None:
         _check_engine_gpu_is_first()
         executor_options = resolve_kvikio_executor_options(executor_options or {})
@@ -631,17 +633,24 @@ class SPMDEngine(StreamingEngine):
         bind_to_gpu(hw_binding)
 
         configure_kvikio(
-            executor_options["kvikio_nthreads"],
-            remote_io_backend=executor_options["kvikio_remote_io_backend"],
-            task_size=executor_options["kvikio_task_size"],
-            bounce_buffer_bytes=executor_options["kvikio_bounce_buffer_bytes"],
-            reactor_count=executor_options["kvikio_reactor_count"],
-            request_ceiling=executor_options["kvikio_request_ceiling"],
+            cast("int | None", executor_options["kvikio_nthreads"]),
+            remote_io_backend=cast(
+                "kvikio.RemoteIOBackend", executor_options["kvikio_remote_io_backend"]
+            ),
+            task_size=cast("int", executor_options["kvikio_task_size"]),
+            bounce_buffer_bytes=cast(
+                "int", executor_options["kvikio_bounce_buffer_bytes"]
+            ),
+            reactor_count=cast("int", executor_options["kvikio_reactor_count"]),
+            request_ceiling=cast("int", executor_options["kvikio_request_ceiling"]),
         )
 
         self.rapidsmpf_options = resolve_rapidsmpf_options(rapidsmpf_options)
-        mr_config: MemoryResourceConfig = engine_options.get(
-            "memory_resource_config", MemoryResourceConfig.default()
+        mr_config = cast(
+            "MemoryResourceConfig",
+            engine_options.get(
+                "memory_resource_config", MemoryResourceConfig.default()
+            ),
         )
         base_mr = mr_config.create_memory_resource()
         if comm is None:
@@ -671,11 +680,11 @@ class SPMDEngine(StreamingEngine):
         self._store_uid = uuid.uuid4().hex
         exit_stack = contextlib.ExitStack()
         self._kvikio_monitor = make_kvikio_monitor(
-            enabled=executor_options["kvikio_statistics"]
+            enabled=cast("bool", executor_options["kvikio_statistics"])
         )
         exit_stack.callback(self._stop_kvikio_monitor)
 
-        # TODO: there's no reason our API needs a plain dict[str, Any] rather than
+        # TODO: there's no reason our API needs a plain dict[str, object] rather than
         # a typed config object here.
         try:
             # Register `_cleanup_ctx`, which shuts down whatever `self._ctx` points
@@ -699,7 +708,10 @@ class SPMDEngine(StreamingEngine):
                 new_context=quent_context,
             )
             executor_options["quent_context"] = self._set_quent(quent_context)
-            effective_quent_context = executor_options["quent_context"]
+            effective_quent_context = cast(
+                "cudf_polars.quent.QuentConfig | None",
+                executor_options["quent_context"],
+            )
             engine_id = (
                 effective_quent_context.engine_id
                 if effective_quent_context is not None
@@ -895,7 +907,7 @@ class SPMDEngine(StreamingEngine):
         cls,
         options: StreamingOptions | None = None,
         *,
-        group: Any = None,
+        group: ProcessGroup | None = None,
     ) -> SPMDEngine:
         """
         Build an :class:`SPMDEngine` using ``torch.distributed`` for rendezvous.
@@ -1038,8 +1050,8 @@ class SPMDEngine(StreamingEngine):
         self,
         *,
         rapidsmpf_options: Options | None = None,
-        executor_options: dict[str, Any] | None = None,
-        engine_options: dict[str, Any] | None = None,
+        executor_options: dict[str, object] | None = None,
+        engine_options: dict[str, object] | None = None,
     ) -> None:
         """
         Reset the engine; see :meth:`StreamingEngine._reset` for the contract.
@@ -1066,16 +1078,21 @@ class SPMDEngine(StreamingEngine):
             )
         executor_options = resolve_kvikio_executor_options(executor_options)
         configure_kvikio(
-            executor_options["kvikio_nthreads"],
-            remote_io_backend=executor_options["kvikio_remote_io_backend"],
-            task_size=executor_options["kvikio_task_size"],
-            bounce_buffer_bytes=executor_options["kvikio_bounce_buffer_bytes"],
-            reactor_count=executor_options["kvikio_reactor_count"],
-            request_ceiling=executor_options["kvikio_request_ceiling"],
+            cast("int | None", executor_options["kvikio_nthreads"]),
+            remote_io_backend=cast(
+                "kvikio.RemoteIOBackend", executor_options["kvikio_remote_io_backend"]
+            ),
+            task_size=cast("int", executor_options["kvikio_task_size"]),
+            bounce_buffer_bytes=cast(
+                "int", executor_options["kvikio_bounce_buffer_bytes"]
+            ),
+            reactor_count=cast("int", executor_options["kvikio_reactor_count"]),
+            request_ceiling=cast("int", executor_options["kvikio_request_ceiling"]),
         )
         engine_options = engine_options or {}
-        new_quent_context: cudf_polars.quent.QuentConfig | None = executor_options.get(
-            "quent_context", existing_quent_context
+        new_quent_context: cudf_polars.quent.QuentConfig | None = cast(
+            "cudf_polars.quent.QuentConfig | None",
+            executor_options.get("quent_context", existing_quent_context),
         )
         existing_quent_context, new_quent_context = synchronize_quent_reset_contexts(
             comm=self._comm,
@@ -1103,7 +1120,8 @@ class SPMDEngine(StreamingEngine):
         )
         statistics.clear()
         self._kvikio_monitor = reset_kvikio_monitor(
-            self._kvikio_monitor, enabled=executor_options["kvikio_statistics"]
+            self._kvikio_monitor,
+            enabled=cast("bool", executor_options["kvikio_statistics"]),
         )
 
         self._ctx = Context.from_options(
@@ -1116,7 +1134,9 @@ class SPMDEngine(StreamingEngine):
         self._mr = self._ctx.br().device_mr_adaptor()
         rmm.mr.set_current_device_resource(self._mr)
 
-        effective_quent_context = executor_options["quent_context"]
+        effective_quent_context = cast(
+            "cudf_polars.quent.QuentConfig | None", executor_options["quent_context"]
+        )
         engine_id = (
             effective_quent_context.engine_id
             if effective_quent_context is not None
@@ -1307,7 +1327,9 @@ class SPMDEngine(StreamingEngine):
             self._ctx = None
             self._py_executor = None
 
-    def _run(self, func: Callable[..., T], *args: Any, **kwargs: Any) -> list[T]:
+    def _run[T, **P](
+        self, func: Callable[P, T], *args: P.args, **kwargs: P.kwargs
+    ) -> list[T]:
         data = json.dumps(func(*args, **kwargs)).encode()
         with reserve_op_id() as op_id:
             results = all_gather_host_data(self.comm, self.context.br(), op_id, data)

@@ -7,10 +7,13 @@ from __future__ import annotations
 
 import importlib.util
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast
+from typing import TYPE_CHECKING, Literal, TypeVar
 
 if TYPE_CHECKING:
+    import re
     from contextlib import AbstractContextManager
+
+    from _pytest.recwarn import WarningsChecker
 
     import polars as pl
 
@@ -63,7 +66,7 @@ class EngineFixtureParam:
             self.blocksize_mode = "medium"
 
 
-def is_streaming_engine(obj: Any) -> bool:
+def is_streaming_engine(obj: object) -> bool:
     """Return ``True`` if ``obj`` is a :class:`StreamingEngine`."""
     try:
         from cudf_polars.engine.core import StreamingEngine
@@ -73,11 +76,12 @@ def is_streaming_engine(obj: Any) -> bool:
 
 
 def warns_on_spmd(  # pragma: no cover; rapidsmpf-only path
-    engine: Any,
-    *args: Any,
+    engine: object,
+    expected_warning: type[Warning] | tuple[type[Warning], ...] = Warning,
+    *,
+    match: str | re.Pattern[str] | None = None,
     when: bool = True,
-    **kwargs: Any,
-) -> AbstractContextManager[Any]:
+) -> AbstractContextManager[WarningsChecker | None]:
     """
     ``pytest.warns(*args, **kwargs)`` on SPMD; ``nullcontext`` otherwise.
 
@@ -96,7 +100,7 @@ def warns_on_spmd(  # pragma: no cover; rapidsmpf-only path
     from cudf_polars.engine.spmd import SPMDEngine
 
     if when and isinstance(engine, SPMDEngine):
-        return cast("AbstractContextManager[Any]", pytest.warns(*args, **kwargs))
+        return pytest.warns(expected_warning, match=match)
     return contextlib.nullcontext()
 
 
@@ -168,7 +172,7 @@ def merge_streaming_options(
     """
     from cudf_polars.engine.options import StreamingOptions
 
-    return StreamingOptions(**{**base.to_dict(), **overrides.to_dict()})
+    return StreamingOptions(**{**base.to_dict(), **overrides.to_dict()})  # type: ignore[arg-type]
 
 
 EngineT = TypeVar("EngineT", bound="StreamingEngine")

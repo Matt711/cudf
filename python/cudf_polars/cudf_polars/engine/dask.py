@@ -11,7 +11,7 @@ import logging
 import os
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, cast
 
 import distributed
 import distributed.system
@@ -650,37 +650,32 @@ def _get_cluster_info(
     return mp_ctx.comm.rank, ClusterInfo.local()
 
 
-def _run_with_rank(
-    func: Callable[..., T],
-    *args: Any,
+def _run_with_rank[T](
+    call: Callable[[], T],
+    *,
     uid: str,
     dask_worker: distributed.Worker | None = None,
-    **kwargs: Any,
 ) -> tuple[int, T]:
     """
-    Call ``func`` on this worker and pair the result with the worker's rank.
+    Call ``call`` on this worker and pair the result with the worker's rank.
 
     Parameters
     ----------
-    func
-        Called with ``*args`` and ``**kwargs``.
-    args
-        Positional arguments for ``func``.
+    call
+        Called with no arguments.
     uid
         Cluster instance identifier used to look up the per-worker context.
     dask_worker
         Injected by ``distributed`` when called via :meth:`distributed.Client.run`.
-    kwargs
-        Keyword arguments for ``func``.
 
     Returns
     -------
-    The worker's rank and whatever ``func`` returned.
+    The worker's rank and whatever ``call`` returned.
     """
     assert dask_worker is not None
     mp_ctx: _WorkerContext = getattr(dask_worker, f"_cudf_polars_mp_context_{uid}")
     assert mp_ctx.comm is not None
-    return mp_ctx.comm.rank, func(*args, **kwargs)
+    return mp_ctx.comm.rank, call()
 
 
 def _get_statistics(
@@ -992,8 +987,8 @@ class DaskEngine(StreamingEngine):
         *,
         dask_client: distributed.Client | None = None,
         rapidsmpf_options: Options | None = None,
-        executor_options: dict[str, Any] | None = None,
-        engine_options: dict[str, Any] | None = None,
+        executor_options: dict[str, object] | None = None,
+        engine_options: dict[str, object] | None = None,
     ) -> None:
         executor_options = resolve_kvikio_executor_options(executor_options or {})
         engine_options = engine_options or {}
@@ -1011,16 +1006,19 @@ class DaskEngine(StreamingEngine):
             )
 
         check_reserved_keys(executor_options, engine_options)
-        hw_binding = engine_options.get("hardware_binding", HardwareBindingPolicy())
+        hw_binding = cast(
+            "HardwareBindingPolicy",
+            engine_options.get("hardware_binding", HardwareBindingPolicy()),
+        )
 
-        mr_config: MemoryResourceConfig | None = engine_options.get(
-            "memory_resource_config", None
+        mr_config = cast(
+            "MemoryResourceConfig | None", engine_options.get("memory_resource_config")
         )
 
         self.rapidsmpf_options = resolve_rapidsmpf_options(rapidsmpf_options)
         rapidsmpf_options_as_bytes = self.rapidsmpf_options.serialize()
 
-        # TODO: there's no reason our API needs a plain dict[str, Any] rather than
+        # TODO: there's no reason our API needs a plain dict[str, object] rather than
         # a typed config object here.
         if quent_context is not None:
             rapidsmpf_id = str(quent_context.engine_id)
@@ -1047,7 +1045,7 @@ class DaskEngine(StreamingEngine):
             if dask_client is None:
                 gpu_ids = _get_visible_gpu_ids()
 
-                worker_spec: dict[str, Any] = {}
+                worker_spec: dict[str, dict[str, object]] = {}
                 for i, gpu_id in enumerate(gpu_ids):
                     worker_spec[str(gpu_id)] = {
                         "cls": distributed.Nanny,
@@ -1102,15 +1100,22 @@ class DaskEngine(StreamingEngine):
                 nranks,
                 rapidsmpf_options_as_bytes,
                 num_py_executors=executor_options.get("num_py_executors", 8),
-                kvikio_nthreads=executor_options["kvikio_nthreads"],
-                kvikio_statistics=executor_options["kvikio_statistics"],
-                kvikio_remote_io_backend=executor_options["kvikio_remote_io_backend"],
-                kvikio_task_size=executor_options["kvikio_task_size"],
-                kvikio_bounce_buffer_bytes=executor_options[
-                    "kvikio_bounce_buffer_bytes"
-                ],
-                kvikio_reactor_count=executor_options["kvikio_reactor_count"],
-                kvikio_request_ceiling=executor_options["kvikio_request_ceiling"],
+                kvikio_nthreads=cast("int | None", executor_options["kvikio_nthreads"]),
+                kvikio_statistics=cast("bool", executor_options["kvikio_statistics"]),
+                kvikio_remote_io_backend=cast(
+                    "kvikio.RemoteIOBackend",
+                    executor_options["kvikio_remote_io_backend"],
+                ),
+                kvikio_task_size=cast("int", executor_options["kvikio_task_size"]),
+                kvikio_bounce_buffer_bytes=cast(
+                    "int", executor_options["kvikio_bounce_buffer_bytes"]
+                ),
+                kvikio_reactor_count=cast(
+                    "int", executor_options["kvikio_reactor_count"]
+                ),
+                kvikio_request_ceiling=cast(
+                    "int", executor_options["kvikio_request_ceiling"]
+                ),
             )
 
             dask_ctx = DaskContext(
@@ -1148,8 +1153,8 @@ class DaskEngine(StreamingEngine):
         self,
         *,
         rapidsmpf_options: Options | None = None,
-        executor_options: dict[str, Any] | None = None,
-        engine_options: dict[str, Any] | None = None,
+        executor_options: dict[str, object] | None = None,
+        engine_options: dict[str, object] | None = None,
     ) -> None:
         """Reset the engine; see :meth:`StreamingEngine._reset` for the contract."""
         if self._dask_context is None:
@@ -1185,22 +1190,30 @@ class DaskEngine(StreamingEngine):
             functools.partial(
                 _reset_worker,
                 uid=ctx.rapidsmpf_id,
-                kvikio_nthreads=executor_options["kvikio_nthreads"],
-                kvikio_statistics=executor_options["kvikio_statistics"],
-                kvikio_remote_io_backend=executor_options["kvikio_remote_io_backend"],
-                kvikio_task_size=executor_options["kvikio_task_size"],
-                kvikio_bounce_buffer_bytes=executor_options[
-                    "kvikio_bounce_buffer_bytes"
-                ],
-                kvikio_reactor_count=executor_options["kvikio_reactor_count"],
-                kvikio_request_ceiling=executor_options["kvikio_request_ceiling"],
+                kvikio_nthreads=cast("int | None", executor_options["kvikio_nthreads"]),
+                kvikio_statistics=cast("bool", executor_options["kvikio_statistics"]),
+                kvikio_remote_io_backend=cast(
+                    "kvikio.RemoteIOBackend",
+                    executor_options["kvikio_remote_io_backend"],
+                ),
+                kvikio_task_size=cast("int", executor_options["kvikio_task_size"]),
+                kvikio_bounce_buffer_bytes=cast(
+                    "int", executor_options["kvikio_bounce_buffer_bytes"]
+                ),
+                kvikio_reactor_count=cast(
+                    "int", executor_options["kvikio_reactor_count"]
+                ),
+                kvikio_request_ceiling=cast(
+                    "int", executor_options["kvikio_request_ceiling"]
+                ),
             ),
             rapidsmpf_options_as_bytes,
         )
 
         # Handle quent_context change.
-        new_quent_context: cudf_polars.quent.QuentConfig | None = executor_options.get(
-            "quent_context", existing_quent_context
+        new_quent_context: cudf_polars.quent.QuentConfig | None = cast(
+            "cudf_polars.quent.QuentConfig | None",
+            executor_options.get("quent_context", existing_quent_context),
         )
         if new_quent_context != existing_quent_context:
             new_quent_context = self._set_quent(new_quent_context)
@@ -1325,7 +1338,7 @@ class DaskEngine(StreamingEngine):
         -------
         List of :class:`~cudf_polars.engine.core.ClusterInfo`, one per rank.
         """
-        return list(self._run_by_rank(_get_cluster_info).values())
+        return list(self._run_by_rank(functools.partial(_get_cluster_info)).values())
 
     def gather_statistics(self, *, clear: bool = False) -> list[Statistics]:
         """
@@ -1341,7 +1354,9 @@ class DaskEngine(StreamingEngine):
         List of :class:`~rapidsmpf.statistics.Statistics`, one per rank,
         ordered by rank index.
         """
-        return list(self._run_by_rank(_get_statistics, clear=clear).values())
+        return list(
+            self._run_by_rank(functools.partial(_get_statistics, clear=clear)).values()
+        )
 
     def gather_io_summary(self, *, clear: bool = False) -> dict[int, kvikio.Summary]:
         """
@@ -1357,7 +1372,7 @@ class DaskEngine(StreamingEngine):
         A :class:`kvikio.Summary` per rank, keyed by rank index, omitting
         ranks that are not counting.
         """
-        summaries = self._run_by_rank(_get_io_summary, clear=clear)
+        summaries = self._run_by_rank(functools.partial(_get_io_summary, clear=clear))
         return {
             rank: summary for rank, summary in summaries.items() if summary is not None
         }
@@ -1386,12 +1401,13 @@ class DaskEngine(StreamingEngine):
             self._dask_context = None
             self._quent_runtime = None
 
-    def _run(self, func: Callable[..., T], *args: Any, **kwargs: Any) -> list[T]:
-        return list(self._run_by_rank(_run_with_rank, func, *args, **kwargs).values())
+    def _run[T, **P](
+        self, func: Callable[P, T], *args: P.args, **kwargs: P.kwargs
+    ) -> list[T]:
+        call = functools.partial(func, *args, **kwargs)
+        return list(self._run_by_rank(functools.partial(_run_with_rank, call)).values())
 
-    def _run_by_rank(
-        self, func: Callable[..., tuple[int, T]], *args: Any, **kwargs: Any
-    ) -> dict[int, T]:
+    def _run_by_rank[T](self, func: functools.partial[tuple[int, T]]) -> dict[int, T]:
         """
         Run ``func`` on every worker and return the results keyed by rank.
 
@@ -1399,17 +1415,13 @@ class DaskEngine(StreamingEngine):
         ----------
         func
             Runs on each worker, returning ``(rank, result)``.
-        args
-            Positional arguments for ``func``.
-        kwargs
-            Keyword arguments for ``func``.
 
         Returns
         -------
         One result per rank, keyed by rank and in rank order.
         """
         results = self._dask_ctx.client.run(
-            functools.partial(func, *args, uid=self._dask_ctx.rapidsmpf_id, **kwargs)
+            functools.partial(func, uid=self._dask_ctx.rapidsmpf_id)
         )
         return dict(sorted(results.values(), key=lambda pair: pair[0]))
 

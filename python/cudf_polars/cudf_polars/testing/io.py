@@ -6,15 +6,20 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Protocol
 
 import polars as pl
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
     from typing import Literal
 
 __all__: list[str] = ["make_partitioned_source"]
+
+
+class _Scan(Protocol):
+    def __call__(
+        self, source: str | Path, *, n_rows: int | None = None
+    ) -> pl.LazyFrame: ...
 
 
 def make_partitioned_source(
@@ -24,7 +29,7 @@ def make_partitioned_source(
     *,
     n_files: int = 1,
     row_group_size: int | None = None,
-    write_kwargs: dict[str, Any] | None = None,
+    write_kwargs: dict[str, object] | None = None,
 ) -> None:
     """
     Write the Polars DataFrame to one or more files of the desired format.
@@ -50,15 +55,15 @@ def make_partitioned_source(
     def write(part: pl.DataFrame, file_path: Path) -> None:
         match fmt:
             case "csv":
-                part.write_csv(file_path, **write_kwargs)
+                part.write_csv(file_path, **write_kwargs)  # type: ignore[call-overload]
             case "ndjson":
-                part.write_ndjson(file_path, **write_kwargs)
+                part.write_ndjson(file_path, **write_kwargs)  # type: ignore[call-overload]
             case "parquet" | "chunked_parquet":
                 part_row_group_size = max(row_group_size or (len(part) // 2), 1)
                 part.write_parquet(
                     file_path,
                     row_group_size=part_row_group_size,
-                    **write_kwargs,
+                    **write_kwargs,  # type: ignore[arg-type]
                 )
             case _:
                 raise ValueError(f"Unsupported format: {fmt}")
@@ -112,7 +117,7 @@ def make_lazy_frame(
         assert path is not None, f"path is required for fmt={fmt}."
         row_group_size: int | None = None
         if fmt == "parquet":
-            read: Callable[..., pl.LazyFrame] = pl.scan_parquet
+            read: _Scan = pl.scan_parquet
             row_group_size = 10
         elif fmt == "csv":
             read = pl.scan_csv

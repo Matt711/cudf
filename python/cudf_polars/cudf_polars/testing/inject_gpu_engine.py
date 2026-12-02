@@ -11,7 +11,7 @@ import sqlite3
 import threading
 from functools import partialmethod, wraps
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, cast
 
 import packaging.version
 import pytest
@@ -40,6 +40,10 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Mapping
 
     from pluggy import Result
+
+    from polars.lazyframe.in_process import InProcessQuery
+
+    from cudf_polars.typing import NodeTraverser
 
 OBSERVATION = pytest.StashKey[Observation]()
 OUTCOMES = pytest.StashKey[list[str]]()
@@ -243,9 +247,14 @@ def pytest_configure(config: pytest.Config) -> None:
     lock_timeout = 60  # seconds
 
     @wraps(collect)
-    def serialized_collect(self: polars.LazyFrame, *args: Any, **kwargs: Any) -> Any:
+    def serialized_collect(
+        self: polars.LazyFrame, **kwargs: object
+    ) -> polars.DataFrame | InProcessQuery:
         if kwargs.get("engine") is not engine:
-            return collect(self, *args, **kwargs)
+            return cast(
+                "polars.DataFrame | InProcessQuery",
+                collect(self, **kwargs),  # type: ignore[call-overload]
+            )
         if not injected_engine_lock.acquire(timeout=lock_timeout):
             raise RuntimeError(
                 f"Waited {lock_timeout} s for another collect on the injected GPU "
@@ -253,7 +262,10 @@ def pytest_configure(config: pytest.Config) -> None:
                 "on the injected engine deadlocks."
             )
         try:
-            return collect(self, *args, **kwargs)
+            return cast(
+                "polars.DataFrame | InProcessQuery",
+                collect(self, **kwargs),  # type: ignore[call-overload]
+            )
         finally:
             injected_engine_lock.release()
 
@@ -267,7 +279,7 @@ def pytest_configure(config: pytest.Config) -> None:
     @wraps(post_opt_callback)
     def attributed_callback(
         self: polars.GPUEngine, *, background: bool, eager: bool
-    ) -> Callable[..., None] | None:
+    ) -> Callable[[NodeTraverser, int | None], None] | None:
         callback = post_opt_callback(self, background=background, eager=eager)
         # Capture ownership before Rust can invoke translation on another thread,
         # including after the originating item's observation has been retired.

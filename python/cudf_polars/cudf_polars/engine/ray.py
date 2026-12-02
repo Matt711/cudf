@@ -10,7 +10,7 @@ import os
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 
 import ray
 import ray.exceptions
@@ -698,11 +698,13 @@ class RankActor:
         """Drop this query's partitions from this engine's store (idempotent)."""
         rank_local_store.drop_query(uid, query_id)
 
-    def _run(self, func: Callable[..., T], *args: Any, **kwargs: Any) -> T:
+    def _run[T, **P](
+        self, func: Callable[P, T], *args: P.args, **kwargs: P.kwargs
+    ) -> T:
         return func(*args, **kwargs)
 
-    def _run_with_rank(
-        self, func: Callable[..., T], *args: Any, **kwargs: Any
+    def _run_with_rank[T, **P](
+        self, func: Callable[P, T], *args: P.args, **kwargs: P.kwargs
     ) -> tuple[int, T]:
         assert self._comm is not None
         return self._comm.rank, func(*args, **kwargs)
@@ -735,7 +737,7 @@ def get_num_gpus_in_ray_cluster() -> int:
 
 
 def _wait_for_actor_shutdown(
-    actor: ActorHandle[Any], ref: ObjectRef[Any], deadline: float
+    actor: ActorHandle[RankActor], ref: ObjectRef[None], deadline: float
 ) -> None:
     """Wait for graceful actor exit, force-killing it on timeout."""
     timeout = max(0.0, deadline - time.monotonic())
@@ -764,7 +766,7 @@ def _shutdown_ray(
 
         def shutdown_actors() -> None:
             deadline = time.monotonic() + RAY_CONTROL_PLANE_TIMEOUT_SECONDS
-            refs: list[ObjectRef[Any]] = [
+            refs: list[ObjectRef[None]] = [
                 actor.shutdown.remote() for actor in rank_actors
             ]
             run_cleanup_steps(
@@ -874,9 +876,9 @@ class RayEngine(StreamingEngine):
         self,
         *,
         rapidsmpf_options: Options | None = None,
-        executor_options: dict[str, Any] | None = None,
-        engine_options: dict[str, Any] | None = None,
-        ray_init_options: dict[str, Any] | None = None,
+        executor_options: dict[str, object] | None = None,
+        engine_options: dict[str, object] | None = None,
+        ray_init_options: dict[str, object] | None = None,
         num_ranks: int | None = None,
     ) -> None:
         executor_options = resolve_kvikio_executor_options(executor_options or {})
@@ -909,10 +911,13 @@ class RayEngine(StreamingEngine):
                 )
             hw_binding = HardwareBindingPolicy(enabled=False)
         else:
-            hw_binding = engine_options.get("hardware_binding", HardwareBindingPolicy())
+            hw_binding = cast(
+                "HardwareBindingPolicy",
+                engine_options.get("hardware_binding", HardwareBindingPolicy()),
+            )
 
-        mr_config: MemoryResourceConfig | None = engine_options.get(
-            "memory_resource_config", None
+        mr_config = cast(
+            "MemoryResourceConfig | None", engine_options.get("memory_resource_config")
         )
 
         self.rapidsmpf_options = resolve_rapidsmpf_options(rapidsmpf_options)
@@ -943,7 +948,7 @@ class RayEngine(StreamingEngine):
             # Override num_gpus=0 when num_ranks is set so Ray doesn't gate
             # actor scheduling on GPU resources; .options() with no overrides
             # is a no-op for the default path.
-            actor_options: dict[str, Any] = (
+            actor_options: dict[str, object] = (
                 {"num_gpus": 0} if num_ranks is not None else {}
             )
             nranks = (
@@ -962,19 +967,28 @@ class RayEngine(StreamingEngine):
                             "int",
                             executor_options.get("num_py_executors", 8),
                         ),
-                        kvikio_nthreads=executor_options["kvikio_nthreads"],
-                        kvikio_statistics=executor_options["kvikio_statistics"],
-                        kvikio_remote_io_backend=executor_options[
-                            "kvikio_remote_io_backend"
-                        ],
-                        kvikio_task_size=executor_options["kvikio_task_size"],
-                        kvikio_bounce_buffer_bytes=executor_options[
-                            "kvikio_bounce_buffer_bytes"
-                        ],
-                        kvikio_reactor_count=executor_options["kvikio_reactor_count"],
-                        kvikio_request_ceiling=executor_options[
-                            "kvikio_request_ceiling"
-                        ],
+                        kvikio_nthreads=cast(
+                            "int | None", executor_options["kvikio_nthreads"]
+                        ),
+                        kvikio_statistics=cast(
+                            "bool", executor_options["kvikio_statistics"]
+                        ),
+                        kvikio_remote_io_backend=cast(
+                            "kvikio.RemoteIOBackend",
+                            executor_options["kvikio_remote_io_backend"],
+                        ),
+                        kvikio_task_size=cast(
+                            "int", executor_options["kvikio_task_size"]
+                        ),
+                        kvikio_bounce_buffer_bytes=cast(
+                            "int", executor_options["kvikio_bounce_buffer_bytes"]
+                        ),
+                        kvikio_reactor_count=cast(
+                            "int", executor_options["kvikio_reactor_count"]
+                        ),
+                        kvikio_request_ceiling=cast(
+                            "int", executor_options["kvikio_request_ceiling"]
+                        ),
                         hardware_binding=hw_binding,
                         memory_resource_config=mr_config,
                         worker_id=worker_id,
@@ -1019,8 +1033,8 @@ class RayEngine(StreamingEngine):
         self,
         *,
         rapidsmpf_options: Options | None = None,
-        executor_options: dict[str, Any] | None = None,
-        engine_options: dict[str, Any] | None = None,
+        executor_options: dict[str, object] | None = None,
+        engine_options: dict[str, object] | None = None,
     ) -> None:
         """Reset the engine; see :meth:`StreamingEngine._reset` for the contract."""
         if self._rank_actors is None:
@@ -1053,17 +1067,26 @@ class RayEngine(StreamingEngine):
             [
                 rank.reset.remote(
                     rapidsmpf_options_as_bytes=rapidsmpf_options_as_bytes,
-                    kvikio_nthreads=executor_options["kvikio_nthreads"],
-                    kvikio_statistics=executor_options["kvikio_statistics"],
-                    kvikio_remote_io_backend=executor_options[
-                        "kvikio_remote_io_backend"
-                    ],
-                    kvikio_task_size=executor_options["kvikio_task_size"],
-                    kvikio_bounce_buffer_bytes=executor_options[
-                        "kvikio_bounce_buffer_bytes"
-                    ],
-                    kvikio_reactor_count=executor_options["kvikio_reactor_count"],
-                    kvikio_request_ceiling=executor_options["kvikio_request_ceiling"],
+                    kvikio_nthreads=cast(
+                        "int | None", executor_options["kvikio_nthreads"]
+                    ),
+                    kvikio_statistics=cast(
+                        "bool", executor_options["kvikio_statistics"]
+                    ),
+                    kvikio_remote_io_backend=cast(
+                        "kvikio.RemoteIOBackend",
+                        executor_options["kvikio_remote_io_backend"],
+                    ),
+                    kvikio_task_size=cast("int", executor_options["kvikio_task_size"]),
+                    kvikio_bounce_buffer_bytes=cast(
+                        "int", executor_options["kvikio_bounce_buffer_bytes"]
+                    ),
+                    kvikio_reactor_count=cast(
+                        "int", executor_options["kvikio_reactor_count"]
+                    ),
+                    kvikio_request_ceiling=cast(
+                        "int", executor_options["kvikio_request_ceiling"]
+                    ),
                 )
                 for rank in self._rank_actors
             ],
@@ -1071,8 +1094,9 @@ class RayEngine(StreamingEngine):
         )
 
         # Handle quent_context change.
-        new_quent_context: cudf_polars.quent.QuentConfig | None = executor_options.get(
-            "quent_context", existing_quent_context
+        new_quent_context: cudf_polars.quent.QuentConfig | None = cast(
+            "cudf_polars.quent.QuentConfig | None",
+            executor_options.get("quent_context", existing_quent_context),
         )
         if new_quent_context != existing_quent_context:
             new_quent_context = self._set_quent(new_quent_context)
@@ -1196,10 +1220,10 @@ class RayEngine(StreamingEngine):
 
     def _gather_by_rank(
         self,
-        refs: list[ObjectRef],
+        refs: list[ObjectRef[tuple[int, T]]],
         *,
         timeout: float | None = RAY_CONTROL_PLANE_TIMEOUT_SECONDS,
-    ) -> dict[int, Any]:
+    ) -> dict[int, T]:
         """
         Resolve ``(rank, result)`` object refs into results keyed by rank.
 
@@ -1272,7 +1296,7 @@ class RayEngine(StreamingEngine):
         A :class:`kvikio.Summary` per rank, keyed by rank index, omitting
         ranks that are not counting.
         """
-        summaries = self._gather_by_rank(
+        summaries: dict[int, kvikio.Summary | None] = self._gather_by_rank(
             [rank.get_io_summary.remote(clear=clear) for rank in self.rank_actors]
         )
         return {
@@ -1299,7 +1323,9 @@ class RayEngine(StreamingEngine):
             self._rank_actors = None
             self._quent_runtime = None
 
-    def _run(self, func: Callable[..., T], *args: Any, **kwargs: Any) -> list[T]:
+    def _run[T, **P](
+        self, func: Callable[P, T], *args: P.args, **kwargs: P.kwargs
+    ) -> list[T]:
         return list(
             self._gather_by_rank(
                 [

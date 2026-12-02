@@ -37,7 +37,7 @@ import abc
 import dataclasses
 import uuid
 import weakref
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import polars as pl
 from polars.io.plugins import register_io_source
@@ -184,7 +184,7 @@ class _PersistedLoader:
         self._handle = handle
         self._owner = owner
 
-    def __reduce__(self) -> tuple[Any, ...]:
+    def __reduce__(self) -> tuple[type[_PersistedLoader], tuple[PersistedHandle, None]]:
         return (_PersistedLoader, (self._handle, None))
 
     def __call__(self) -> DataFrame:

@@ -17,7 +17,7 @@ from cudf_polars.utils import conversion
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence, Set
-    from typing import Any, Self
+    from typing import Self
 
     from typing_extensions import CapsuleType
 
@@ -483,7 +483,7 @@ class DataFrame:
             num_rows=self.num_rows,
         )
 
-    def select(self, names: Sequence[str] | Mapping[str, Any]) -> Self:
+    def select(self, names: Sequence[str] | Mapping[str, object]) -> Self:
         """Select columns by name returning DataFrame."""
         try:
             return type(self)(

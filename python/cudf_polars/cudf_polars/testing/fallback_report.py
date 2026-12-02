@@ -9,7 +9,7 @@ import json
 import os
 import platform
 import subprocess
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, cast
 
 import pytest
 
@@ -38,12 +38,12 @@ class FallbackReport:
 
     def __init__(self, path: Path) -> None:
         self.path = path
-        self.tests: dict[str, dict[str, Any]] = {}
+        self.tests: dict[str, dict[str, str | bool]] = {}
         self.collection: dict[str, object] = {}
         self.worker_failed = False
 
     @pytest.hookimpl(optionalhook=True)
-    def pytest_testnodedown(self, node: Any, error: object) -> None:
+    def pytest_testnodedown(self, node: object, error: object) -> None:
         """Receive collection inventories from xdist workers."""
         workeroutput = getattr(node, "workeroutput", None)
         # Crashed workers do not send workeroutput. Keep their original failure
@@ -81,11 +81,15 @@ class FallbackReport:
         # must not erase earlier observations or turn one item into several tests.
         if previous is not None:
             outcome = max(
-                previous["outcome"], outcome, key=OUTCOME_PRIORITY.__getitem__
+                cast("str", previous["outcome"]),
+                outcome,
+                key=OUTCOME_PRIORITY.__getitem__,
             )
             for name, value in observations.items():
                 observations[name] = max(
-                    previous[name], value, key=OBSERVATION_PRIORITY.__getitem__
+                    cast("str", previous[name]),
+                    value,
+                    key=OBSERVATION_PRIORITY.__getitem__,
                 )
         self.tests[report.nodeid] = {
             "nodeid": report.nodeid,
