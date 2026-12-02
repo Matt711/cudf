@@ -34,7 +34,6 @@ from typing import (
     ClassVar,
     Protocol,
     assert_never,
-    cast,
     overload,
 )
 
@@ -77,7 +76,6 @@ if TYPE_CHECKING:
         Hashable,
         Iterable,
         Iterator,
-        Mapping,
         Sequence,
     )
     from typing import Literal, NotRequired, Self, TypedDict
@@ -127,29 +125,6 @@ if TYPE_CHECKING:
 
     class _ScanCloudOptions(TypedDict, total=False):
         config: dict[str, list[tuple[str, str]]] | None
-
-    class _CsvSerializeOptions(TypedDict):
-        null: str
-        line_terminator: str
-        separator: int
-        quote_style: str
-        quote_char: int
-        date_format: str | None
-        time_format: str | None
-        datetime_format: str | None
-        float_scientific: bool | None
-        float_precision: int | None
-
-    class _SinkOptions(TypedDict, total=False):
-        sync_on_close: str | None
-        maintain_order: bool
-        mkdir: bool
-        serialize_options: _CsvSerializeOptions
-        include_header: bool
-        include_bom: bool
-        compression: str | dict[str, int | None]
-        data_page_size: int | None
-        row_group_size: int | None
 
     type _PythonScanOptions = tuple[IOSourceScanFunction, list[str] | None, str, int]
     type _JoinOptions = tuple[
@@ -1335,13 +1310,13 @@ class Scan(IR):
             # polars defaults to no null recognition
             null_values = [""]
             if parse_options["null_values"] is not None:
-                ((typ, nulls),) = parse_options["null_values"].items()
-                if typ == "AllColumnsSingle":
+                ((_, nulls),) = parse_options["null_values"].items()
+                if isinstance(nulls, str):
                     # Single value
-                    null_values.append(cast("str", nulls))
+                    null_values.append(nulls)
                 else:
                     # List of values
-                    null_values.extend(cast("list[str]", nulls))
+                    null_values.extend(nulls)
             if parse_options["comment_prefix"] is not None:
                 comment = chr(parse_options["comment_prefix"]["Single"])
             else:
@@ -1785,7 +1760,10 @@ class CallbackSink(IR):
                 "Cannot deserialize a cloudpickled callback from a different "
                 "Python version"
             )
-        return cast("Callable[[polars.PyDataFrame], bool]", pickle.loads(function[3:]))
+        callback: object = pickle.loads(function[3:])
+        if not callable(callback):  # pragma: no cover
+            raise TypeError("Invalid Polars callback serialization")
+        return callback
 
     @classmethod
     def do_evaluate(
@@ -1860,8 +1838,7 @@ class Sink(IR):
             raise NotImplementedError(
                 "Write to cloud storage"
             )  # pragma: no cover; no test yet
-        sink_options = cast("_SinkOptions", options)
-        sync_on_close = sink_options.get("sync_on_close")
+        sync_on_close = options.get("sync_on_close")
         if sync_on_close not in {"None", None}:
             raise NotImplementedError(
                 f"sync_on_close='{sync_on_close}' is not supported."
@@ -1876,39 +1853,55 @@ class Sink(IR):
                 raise NotImplementedError(
                     "Contains unsupported types for CSV writing"
                 )  # pragma: no cover
-            serialize = sink_options["serialize_options"]
-            serialize_values: Mapping[str, object] = serialize
-            if sink_options["include_bom"]:
+            match options:
+                case {
+                    "serialize_options": {
+                        "date_format": date_format,
+                        "time_format": time_format,
+                        "datetime_format": datetime_format,
+                        "float_scientific": float_scientific,
+                        "float_precision": float_precision,
+                        "quote_style": quote_style,
+                        "quote_char": int() as quote_char,
+                    },
+                    "include_bom": include_bom,
+                }:
+                    pass
+                case _:  # pragma: no cover
+                    raise AssertionError(f"Unexpected options for Csv: {options!r}")
+            if include_bom:
                 raise NotImplementedError("include_bom is not supported.")
-            for key in (
-                "date_format",
-                "time_format",
-                "datetime_format",
-                "float_scientific",
-                "float_precision",
+            for key, value in (
+                ("date_format", date_format),
+                ("time_format", time_format),
+                ("datetime_format", datetime_format),
+                ("float_scientific", float_scientific),
+                ("float_precision", float_precision),
             ):
-                if serialize_values[key] is not None:
+                if value is not None:
                     raise NotImplementedError(f"{key} is not supported.")
-            if serialize["quote_style"] != "Necessary":
+            if quote_style != "Necessary":
                 raise NotImplementedError("Only quote_style='Necessary' is supported.")
-            if chr(serialize["quote_char"]) != '"':
+            if chr(quote_char) != '"':
                 raise NotImplementedError("Only quote_char='\"' is supported.")
         elif kind == "Parquet":
-            compression = sink_options["compression"]
+            compression = options["compression"]
             if isinstance(compression, dict):
                 if len(compression) != 1:
                     raise NotImplementedError(
                         "Compression dict with more than one entry."
                     )  # pragma: no cover
                 compression, compression_level = next(iter(compression.items()))
-                sink_options["compression"] = compression
+                options["compression"] = compression
                 if compression_level is not None:
                     raise NotImplementedError(
                         "Setting compression_level is not supported."
                     )
+            if not isinstance(compression, str):  # pragma: no cover
+                raise AssertionError(f"Unexpected compression: {compression!r}")
             if compression == "Lz4Raw":
                 compression = "Lz4"
-                sink_options["compression"] = compression
+                options["compression"] = compression
             if (
                 compression != "Uncompressed"
                 and not plc.io.parquet.is_supported_write_parquet(
@@ -1959,15 +1952,25 @@ class Sink(IR):
         cls, target: plc.io.SinkInfo, options: dict[str, object], df: DataFrame
     ) -> None:
         """Write CSV data to a sink."""
-        csv_options = cast("_SinkOptions", options)
-        serialize = csv_options["serialize_options"]
+        match options:
+            case {
+                "serialize_options": {
+                    "null": str() as null,
+                    "line_terminator": str() as line_terminator,
+                    "separator": int() as separator,
+                },
+                "include_header": bool() as include_header,
+            }:
+                pass
+            case _:  # pragma: no cover
+                raise AssertionError(f"Unexpected options for Csv: {options!r}")
         csv_writer_options = (
             plc.io.csv.CsvWriterOptions.builder(target, df.table)
-            .include_header(csv_options["include_header"])
-            .names(df.column_names if csv_options["include_header"] else [])
-            .na_rep(serialize["null"])
-            .line_terminator(serialize["line_terminator"])
-            .inter_column_delimiter(chr(serialize["separator"]))
+            .include_header(include_header)
+            .names(df.column_names if include_header else [])
+            .na_rep(null)
+            .line_terminator(line_terminator)
+            .inter_column_delimiter(chr(separator))
             .build()
         )
         plc.io.csv.write_csv(csv_writer_options, stream=df.stream)
@@ -2021,18 +2024,19 @@ class Sink(IR):
         | plc.io.parquet.ParquetWriterOptionsBuilder
     ):
         """Apply writer options to the builder."""
-        writer_options = cast("_SinkOptions", options)
-        compression = cast("str | None", writer_options.get("compression"))
-        if compression and compression != "Uncompressed":
+        compression = options.get("compression")
+        if isinstance(compression, str) and compression not in {"", "Uncompressed"}:
             compression_type = getattr(
                 plc.io.types.CompressionType, compression.upper()
             )
             builder = builder.compression(compression_type)
 
-        if (data_page_size := writer_options.get("data_page_size")) is not None:
+        data_page_size = options.get("data_page_size")
+        if isinstance(data_page_size, int):
             builder = builder.max_page_size_bytes(data_page_size)
 
-        if (row_group_size := writer_options.get("row_group_size")) is not None:
+        row_group_size = options.get("row_group_size")
+        if isinstance(row_group_size, int):
             builder = builder.row_group_size_rows(row_group_size)
 
         return builder
@@ -4501,6 +4505,22 @@ class MergeSorted(IR):
             )
 
 
+def _as_strings(values: Sequence[object]) -> tuple[str, ...]:
+    """Check that every value is a string."""
+    result = tuple(value for value in values if isinstance(value, str))
+    if len(result) != len(values):  # pragma: no cover
+        raise AssertionError(f"Expected strings, got {values!r}")
+    return result
+
+
+def _as_bools(values: Sequence[object]) -> tuple[bool, ...]:
+    """Check that every value is a bool."""
+    result = tuple(value for value in values if isinstance(value, bool))
+    if len(result) != len(values):  # pragma: no cover
+        raise AssertionError(f"Expected bools, got {values!r}")
+    return result
+
+
 class MapFunction(IR):
     """Apply some function to a dataframe."""
 
@@ -4543,16 +4563,19 @@ class MapFunction(IR):
                 f"{self.name} with Categorical/Enum columns is not supported"
             )
         if self.name == "explode":
-            if len(self.options) == 1:
-                (to_explode,) = cast("tuple[Sequence[str]]", self.options)
-            else:
-                (to_explode, _, keep_nulls) = cast(
-                    "tuple[Sequence[str], object, bool]", self.options
-                )
-                if not keep_nulls:
-                    raise NotImplementedError(
-                        "Explode an empty or null list/array"
-                    )  # pragma: no cover
+            match options:
+                case ([*explode_columns],):
+                    to_explode = _as_strings(explode_columns)
+                case ([*explode_columns], _, bool() as keep_nulls):
+                    to_explode = _as_strings(explode_columns)
+                    if not keep_nulls:
+                        raise NotImplementedError(
+                            "Explode an empty or null list/array"
+                        )  # pragma: no cover
+                case _:  # pragma: no cover
+                    raise AssertionError(
+                        f"Unexpected options for {self.name!r}: {options!r}"
+                    )
             if len(to_explode) > 1:
                 # TODO: straightforward, but need to error check
                 # polars requires that all to-explode columns have the
@@ -4562,12 +4585,21 @@ class MapFunction(IR):
                 isinstance(df.schema[name].polars_type, pl.Array) for name in to_explode
             ):
                 raise NotImplementedError("Explode on Array is not supported")
-            self.options = (tuple(to_explode),)
+            self.options = (to_explode,)
         elif self.name == "unpivot":
-            indices, pivotees, variable_name, value_name = cast(
-                "tuple[Sequence[str], Sequence[str], str | None, str | None]",
-                self.options,
-            )
+            match options:
+                case (
+                    [*index_names],
+                    [*pivot_names],
+                    str() | None as variable_name,
+                    str() | None as value_name,
+                ):
+                    indices = _as_strings(index_names)
+                    pivotees = _as_strings(pivot_names)
+                case _:  # pragma: no cover
+                    raise AssertionError(
+                        f"Unexpected options for {self.name!r}: {options!r}"
+                    )
             value_name = "value" if value_name is None else value_name
             variable_name = "variable" if variable_name is None else variable_name
             if not all(
@@ -4578,15 +4610,15 @@ class MapFunction(IR):
                     "Unpivot cannot cast all input columns to "
                     f"{self.schema[value_name].id()}"
                 )  # pragma: no cover
-            self.options = (
-                tuple(indices),
-                tuple(pivotees),
-                variable_name,
-                value_name,
-            )
+            self.options = (indices, pivotees, variable_name, value_name)
         elif self.name == "row_index":
-            col_name, offset = cast("tuple[str, int]", options)
-            self.options = (col_name, offset)
+            match options:
+                case (str() as col_name, int() as offset):
+                    self.options = (col_name, offset)
+                case _:  # pragma: no cover
+                    raise AssertionError(
+                        f"Unexpected options for {self.name!r}: {options!r}"
+                    )
         elif self.name == "fast_count":
             # TODO: Remove this once all scan types support projections
             # using Select + Len. Currently, CSV is the only format that
@@ -4597,32 +4629,34 @@ class MapFunction(IR):
                 "Fast count unsupported for CSV scans"
             )  # pragma: no cover
         elif self.name == "hint_sorted":
-            if len(options) == 3:
-                column_names, descending, nulls_last = cast(
-                    "tuple[Sequence[str], Sequence[bool], Sequence[bool]]", options
-                )
-                self.options = (
-                    tuple(column_names),
-                    tuple(bool(value) for value in descending),
-                    tuple(bool(value) for value in nulls_last),
-                )
-            else:
-                (sorted_info,) = cast(
-                    "tuple[Sequence[tuple[str, bool, bool]]]", options
-                )
-                column_names = []
-                descending = []
-                nulls_last = []
-                for column_name, is_descending, is_nulls_last in sorted_info:
-                    column_names.append(column_name)
-                    descending.append(bool(is_descending))
-                    nulls_last.append(bool(is_nulls_last))
-                self.options = (
-                    tuple(column_names),
-                    tuple(descending),
-                    tuple(nulls_last),
-                )
-            if any(df.schema[name].is_categorical for name in self.options[0]):
+            match options:
+                case ([*names], [*descending], [*nulls_last]):
+                    column_names = _as_strings(names)
+                    descending_flags = tuple(bool(value) for value in descending)
+                    nulls_last_flags = tuple(bool(value) for value in nulls_last)
+                case ([*sorted_info],):
+                    names_list: list[str] = []
+                    descending_list: list[bool] = []
+                    nulls_last_list: list[bool] = []
+                    for info in sorted_info:
+                        match info:
+                            case (str() as column_name, is_descending, is_nulls_last):
+                                names_list.append(column_name)
+                                descending_list.append(bool(is_descending))
+                                nulls_last_list.append(bool(is_nulls_last))
+                            case _:  # pragma: no cover
+                                raise AssertionError(
+                                    f"Unexpected options for {self.name!r}: {options!r}"
+                                )
+                    column_names = tuple(names_list)
+                    descending_flags = tuple(descending_list)
+                    nulls_last_flags = tuple(nulls_last_list)
+                case _:  # pragma: no cover
+                    raise AssertionError(
+                        f"Unexpected options for {self.name!r}: {options!r}"
+                    )
+            self.options = (column_names, descending_flags, nulls_last_flags)
+            if any(df.schema[name].is_categorical for name in column_names):
                 raise NotImplementedError(
                     "Sortedness hints on Categorical/Enum columns are not supported"
                 )
@@ -4666,7 +4700,13 @@ class MapFunction(IR):
             # Don't think this appears in a plan tree from python
             return df  # pragma: no cover
         elif name == "explode":
-            ((to_explode,),) = cast("tuple[tuple[str]]", options)
+            match options:
+                case ((str() as to_explode,),):
+                    pass
+                case _:  # pragma: no cover
+                    raise AssertionError(
+                        f"Unexpected options for {name!r}: {options!r}"
+                    )
             index = df.column_names.index(to_explode)
             subset = df.column_names_set - {to_explode}
             return DataFrame.from_table(
@@ -4676,15 +4716,19 @@ class MapFunction(IR):
                 stream=df.stream,
             ).sorted_like(df, subset=subset)
         elif name == "unpivot":
-            (
-                indices,
-                pivotees,
-                variable_name,
-                value_name,
-            ) = cast(
-                "tuple[Sequence[str], Sequence[str], str, str]",
-                options,
-            )
+            match options:
+                case (
+                    [*index_names],
+                    [*pivot_names],
+                    str() as variable_name,
+                    str() as value_name,
+                ):
+                    indices = _as_strings(index_names)
+                    pivotees = _as_strings(pivot_names)
+                case _:  # pragma: no cover
+                    raise AssertionError(
+                        f"Unexpected options for {name!r}: {options!r}"
+                    )
             npiv = len(pivotees)
             selected = df.select(indices)
             index_columns = [
@@ -4730,7 +4774,13 @@ class MapFunction(IR):
                 stream=df.stream,
             )
         elif name == "row_index":
-            col_name, offset = cast("tuple[str, int]", options)
+            match options:
+                case (str() as col_name, int() as offset):
+                    pass
+                case _:  # pragma: no cover
+                    raise AssertionError(
+                        f"Unexpected options for {name!r}: {options!r}"
+                    )
             dtype = schema[col_name]
             step = plc.Scalar.from_py(1, dtype.plc_type, stream=df.stream)
             init = plc.Scalar.from_py(offset, dtype.plc_type, stream=df.stream)
@@ -4744,12 +4794,18 @@ class MapFunction(IR):
             )
             return DataFrame([index_col, *df.columns], stream=df.stream)
         elif name == "hint_sorted":
-            column_names, descending, nulls_last = cast(
-                "tuple[Sequence[str], Sequence[bool], Sequence[bool]]", options
-            )
+            match options:
+                case ([*names], [*descending], [*nulls_last]):
+                    column_names = _as_strings(names)
+                    descending_flags = _as_bools(descending)
+                    nulls_last_flags = _as_bools(nulls_last)
+                case _:  # pragma: no cover
+                    raise AssertionError(
+                        f"Unexpected options for {name!r}: {options!r}"
+                    )
             orders, null_orders = sorting.sort_order(
-                descending,
-                nulls_last=nulls_last,
+                descending_flags,
+                nulls_last=nulls_last_flags,
                 num_keys=len(column_names),
             )
             result = DataFrame([col.copy() for col in df.columns], stream=df.stream)

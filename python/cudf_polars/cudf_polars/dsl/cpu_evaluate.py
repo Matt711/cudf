@@ -16,7 +16,7 @@ import functools
 import operator
 import time
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Literal
 
 import polars as pl
 import polars.selectors as cs
@@ -175,7 +175,13 @@ def _(e: expr.BooleanFunction) -> pl.Expr:
         return _BOOLEAN_FUNCTIONS[e.name](value)
     if e.name is expr.BooleanFunction.Name.IsIn:
         needles, haystack = args
-        (nulls_equal,) = cast("tuple[bool]", e.options)
+        match e.options:
+            case (bool() as nulls_equal,):
+                pass
+            case _:  # pragma: no cover
+                raise AssertionError(
+                    f"Unexpected options for {e.name.name!r}: {e.options!r}"
+                )
         return needles.is_in(haystack, nulls_equal=nulls_equal)
     raise NotImplementedError(f"Boolean function {e.name.name}")
 

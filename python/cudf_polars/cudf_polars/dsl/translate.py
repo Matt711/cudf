@@ -10,7 +10,7 @@ import json
 from contextlib import AbstractContextManager, nullcontext
 from functools import singledispatch
 from pathlib import Path
-from typing import TYPE_CHECKING, assert_never, cast
+from typing import TYPE_CHECKING, assert_never
 
 import polars as pl
 
@@ -167,9 +167,10 @@ def _unsupported_fill_over_window(value: expr.Expr) -> bool:
         and value.name == "fill_null_with_strategy"
     ):
         return False
+    roots: list[expr.Expr] = [value]
     windowed = [
         node
-        for node in traversal(cast("Sequence[expr.Expr]", [value]))
+        for node in traversal(roots)
         if isinstance(node, expr.UnaryFunction)
         and node.name in {"rank", "cum_sum", "shift", "shift_and_fill"}
     ]
@@ -1990,7 +1991,9 @@ def _(
             node.value
         ):
             return expr.LiteralColumn(dtype, pl.Series(node.value))
-        if isinstance(cast("pl.List", dtype.polars_type).inner, pl.Null):
+        if isinstance(dtype.polars_type, pl.List) and isinstance(
+            dtype.polars_type.inner, pl.Null
+        ):
             raise NotImplementedError("List literals of null values are not supported")
         return expr.LiteralColumn(
             dtype, pl.Series([node.value], dtype=dtype.polars_type)
@@ -2037,10 +2040,12 @@ def _(
     length = translator.translate_expr(n=node.length, schema=schema)
     assert isinstance(offset, expr.Literal)
     assert isinstance(length, expr.Literal)
+    assert isinstance(offset.value, int)
+    assert length.value is None or isinstance(length.value, int)
     return expr.Slice(
         dtype,
-        cast("int", offset.value),
-        cast("int | None", length.value),
+        offset.value,
+        length.value,
         translator.translate_expr(n=node.input, schema=schema),
     )
 

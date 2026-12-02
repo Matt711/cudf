@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from decimal import Decimal, localcontext
 from functools import partial, reduce, singledispatch
-from typing import TYPE_CHECKING, NamedTuple, TypedDict, cast
+from typing import TYPE_CHECKING, NamedTuple, TypedDict
 
 import polars as pl
 
@@ -317,16 +317,17 @@ def _(node: expr.BooleanFunction, self: Transformer) -> plc_expr.Expression:
                 if not len(haystack_values):
                     raise NotImplementedError("is_in with only nulls in the haystack")
                 needle_ref = self(needles)
+                haystack_type = haystack.dtype.polars_type
                 if haystack.dtype.id() == plc.TypeId.LIST:
                     # Because we originally translated pl_expr.Literal with a list scalar
                     # to a expr.LiteralColumn, so the actual type is in the inner type
-                    # .inner returns DataTypeClass | DataType, need to cast to DataType
-                    plc_dtype = DataType(
-                        cast(
-                            "pl.DataType",
-                            cast("pl.List", haystack.dtype.polars_type).inner,
+                    if not isinstance(
+                        haystack_type, (pl.List, pl.Array)
+                    ):  # pragma: no cover
+                        raise AssertionError(
+                            f"Expected a list type, got {haystack_type}"
                         )
-                    ).plc_type
+                    plc_dtype = DataType(haystack_type.inner).plc_type
                 else:
                     plc_dtype = haystack.dtype.plc_type  # pragma: no cover
                 values = (
@@ -656,11 +657,10 @@ def _emulate_decimal_comparison(node: expr.BinOp) -> expr.Expr | None:
         if isinstance(operand, expr.Literal):
             if operand.value is None:
                 return expr.Literal(float64, None)
+            assert isinstance(operand.value, Decimal)
             # The default context rounds to 28 digits, fewer than a decimal has.
             with localcontext(prec=2 * _MAX_DECIMAL_DIGITS):
-                return expr.Literal(
-                    float64, float(cast("Decimal", operand.value).scaleb(scale))
-                )
+                return expr.Literal(float64, float(operand.value.scaleb(scale)))
         value = (
             operand.children[0]
             if _is_float_to_decimal_cast(operand)
