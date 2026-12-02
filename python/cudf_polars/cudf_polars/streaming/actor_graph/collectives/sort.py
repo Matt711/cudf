@@ -44,10 +44,7 @@ from cudf_polars.streaming.actor_graph.dispatch import (
     generate_ir_sub_network,
     ir_context_for_node,
 )
-from cudf_polars.streaming.actor_graph.nodes import (
-    default_node_single,
-    shutdown_on_error,
-)
+from cudf_polars.streaming.actor_graph.nodes import default_node_single
 from cudf_polars.streaming.actor_graph.partitioning import (
     NormalizedPartitioning,
     is_row_ordered_by,
@@ -70,6 +67,7 @@ from cudf_polars.streaming.actor_graph.utils import (
     recv_metadata,
     replay_buffered_channel,
     send_metadata,
+    shutdown_on_error,
 )
 from cudf_polars.streaming.repartition import Repartition
 from cudf_polars.streaming.sort import _has_simple_zlice

@@ -52,7 +52,8 @@ if TYPE_CHECKING:
     from rmm.pylibrmm.stream import Stream
 
     from cudf_polars.containers import DataType
-    from cudf_polars.dsl.ir import CachedParquetInfo, IRExecutionContext
+    from cudf_polars.dsl.ir import IRExecutionContext
+    from cudf_polars.dsl.utils.io import CachedParquetInfo
     from cudf_polars.dsl.utils.lake import LakehouseScanOptions
     from cudf_polars.dsl.utils.per_path import PerPathValues
     from cudf_polars.streaming.base import (

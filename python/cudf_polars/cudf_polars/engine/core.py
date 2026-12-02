@@ -66,8 +66,7 @@ if TYPE_CHECKING:
     from cudf_polars.dsl.translate import Translator
     from cudf_polars.quent._context import QuentConfig, QuentQueryWorkerState
     from cudf_polars.streaming.base import PartitionInfo
-    from cudf_polars.streaming.parallel import ConfigOptions
-    from cudf_polars.utils.config import StreamingExecutor
+    from cudf_polars.utils.config import ConfigOptions, StreamingExecutor
 
 
 T = TypeVar("T")

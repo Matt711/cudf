@@ -47,8 +47,7 @@ if TYPE_CHECKING:
         SubNetGenerator,
     )
     from cudf_polars.streaming.base import PartitionInfo, StatsCollector
-    from cudf_polars.streaming.parallel import ConfigOptions
-    from cudf_polars.utils.config import StreamingExecutor
+    from cudf_polars.utils.config import ConfigOptions, StreamingExecutor
 
 
 def evaluate_logical_plan(

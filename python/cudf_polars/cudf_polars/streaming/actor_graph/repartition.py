@@ -21,7 +21,6 @@ from cudf_polars.streaming.actor_graph.dispatch import (
     generate_ir_sub_network,
     ir_context_for_node,
 )
-from cudf_polars.streaming.actor_graph.nodes import shutdown_on_error
 from cudf_polars.streaming.actor_graph.tracing import send_chunk
 from cudf_polars.streaming.actor_graph.utils import (
     ChannelManager,
@@ -29,6 +28,7 @@ from cudf_polars.streaming.actor_graph.utils import (
     recv_metadata,
     send_metadata,
     shutdown_channels_on_error,
+    shutdown_on_error,
 )
 from cudf_polars.streaming.repartition import Repartition
 from cudf_polars.streaming.utils import _concat

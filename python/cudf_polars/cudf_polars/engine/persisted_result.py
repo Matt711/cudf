@@ -66,8 +66,7 @@ if TYPE_CHECKING:
     from cudf_polars.dsl.ir import IR
     from cudf_polars.engine.core import StreamingEngine
     from cudf_polars.quent._context import QuentQueryWorkerState
-    from cudf_polars.streaming.parallel import ConfigOptions
-    from cudf_polars.utils.config import StreamingExecutor
+    from cudf_polars.utils.config import ConfigOptions, StreamingExecutor
 
     # A zero-argument loader returning this rank's partition (host or GPU frame).
     Loader = Callable[[], "pl.DataFrame | DataFrame"]

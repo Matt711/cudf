@@ -36,7 +36,7 @@ if TYPE_CHECKING:
     from collections.abc import MutableMapping, Sequence
 
     from cudf_polars.dsl.ir import IR
-    from cudf_polars.streaming.parallel import LowerIRTransformer
+    from cudf_polars.streaming.dispatch import LowerIRTransformer
     from cudf_polars.typing import Schema
     from cudf_polars.utils.config import ConfigOptions
 

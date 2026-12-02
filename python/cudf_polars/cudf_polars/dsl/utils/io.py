@@ -13,11 +13,11 @@ import kvikio
 
 import pylibcudf as plc
 
+from cudf_polars.dsl.ir import Scan
 from cudf_polars.dsl.tracing import nvtx_annotate_cudf_polars
 from cudf_polars.dsl.traversal import traversal
 from cudf_polars.streaming.io import (
     ParquetSourceInfo,
-    Scan,
     StreamingScan,
 )
 

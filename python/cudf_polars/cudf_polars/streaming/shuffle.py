@@ -17,8 +17,8 @@ if TYPE_CHECKING:
     from cudf_polars.containers import DataFrame
     from cudf_polars.dsl.expr import NamedExpr
     from cudf_polars.dsl.ir import IRExecutionContext
+    from cudf_polars.streaming.base import PartitionInfo
     from cudf_polars.streaming.dispatch import LowerIRTransformer
-    from cudf_polars.streaming.parallel import PartitionInfo
     from cudf_polars.typing import Schema
 
 
@@ -73,7 +73,7 @@ def _(
     # Simple lower_ir_node handling for the default hash-based shuffle.
     # More-complex logic (e.g. joining and sorting) should
     # be handled separately.
-    from cudf_polars.streaming.parallel import PartitionInfo
+    from cudf_polars.streaming.base import PartitionInfo
 
     (child,) = ir.children
 

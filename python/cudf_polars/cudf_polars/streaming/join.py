@@ -33,8 +33,8 @@ if TYPE_CHECKING:
 
     from cudf_polars.dsl.expr import NamedExpr
     from cudf_polars.dsl.ir import IR
+    from cudf_polars.streaming.dispatch import LowerIRTransformer
     from cudf_polars.streaming.filter_hint import JoinSide
-    from cudf_polars.streaming.parallel import LowerIRTransformer
 
 
 def _maybe_shuffle_frame(

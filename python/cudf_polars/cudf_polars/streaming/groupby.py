@@ -45,7 +45,7 @@ if TYPE_CHECKING:
 
     from cudf_polars.containers import DataFrame
     from cudf_polars.dsl.ir import IR
-    from cudf_polars.streaming.parallel import LowerIRTransformer
+    from cudf_polars.streaming.dispatch import LowerIRTransformer
 
 
 # Supported multi-partition aggregations

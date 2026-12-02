@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal
 import nvtx
 
 import polars as pl
+import polars._plr as _plr
 
 __all__: list[str] = [
     "COUNT_DTYPE",
@@ -51,7 +52,7 @@ __all__: list[str] = [
 
 # The dtype for count() aggregations depends on the presence
 # of the polars-runtime-64 package (`polars[rt64]`).
-HAS_POLARS_RT_64 = pl.config.plr.RUNTIME_REPR == "rt64"
+HAS_POLARS_RT_64 = _plr.RUNTIME_REPR == "rt64"
 COUNT_DTYPE = pl.UInt64() if HAS_POLARS_RT_64 else pl.UInt32()
 
 try:

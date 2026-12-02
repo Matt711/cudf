@@ -32,7 +32,8 @@ if TYPE_CHECKING:
     from rapidsmpf.streaming.core.context import Context
     from rmm.pylibrmm.stream import Stream
 
-    from cudf_polars.dsl.ir import CachedParquetInfo, IRExecutionContext, Scan
+    from cudf_polars.dsl.ir import IRExecutionContext, Scan
+    from cudf_polars.dsl.utils.io import CachedParquetInfo
     from cudf_polars.streaming.io import StreamingScan
     from cudf_polars.streaming.partitioning_requests import PartitioningRequest
 

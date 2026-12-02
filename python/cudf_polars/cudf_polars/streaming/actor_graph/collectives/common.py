@@ -16,6 +16,7 @@ from cudf_polars.dsl.ir import (
     CallbackSink,
     Distinct,
     GroupBy,
+    Join,
     Rolling,
     Sort,
     Union,
@@ -24,7 +25,6 @@ from cudf_polars.dsl.traversal import traversal
 from cudf_polars.streaming.filter_hint import PushdownFilterHint
 from cudf_polars.streaming.hint_sorted import HintSorted
 from cudf_polars.streaming.io import StreamingScan, StreamingSink
-from cudf_polars.streaming.join import Join
 from cudf_polars.streaming.over import Over
 from cudf_polars.streaming.repartition import Repartition
 from cudf_polars.streaming.rolling import FixedSizeRolling
