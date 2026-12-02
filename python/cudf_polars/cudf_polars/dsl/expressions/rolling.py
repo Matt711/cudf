@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 from functools import singledispatchmethod
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, ClassVar, cast
 
 import polars as pl
 
@@ -110,7 +110,7 @@ def to_request(
             # libcudf produces NaN. However, we can get the polars
             # behaviour by setting the minimum window size to ddof +
             # 1.
-            min_periods = value.options + 1
+            min_periods = cast("int", value.options) + 1
     else:
         col_obj = value.evaluate(
             df, context=ExecutionContext.ROLLING
@@ -262,7 +262,13 @@ class FixedSizeRollingWindow(Expr):
         "fn_params",
     )
 
-    _aggregations: ClassVar[dict[str, Callable[..., plc.aggregation.Aggregation]]] = {
+    _aggregations: ClassVar[
+        dict[
+            str,
+            Callable[[int], plc.aggregation.Aggregation]
+            | Callable[[], plc.aggregation.Aggregation],
+        ]
+    ] = {
         "sum": plc.aggregation.sum,
         "min": plc.aggregation.min,
         "max": plc.aggregation.max,
@@ -278,7 +284,7 @@ class FixedSizeRollingWindow(Expr):
         preceding: int,
         following: int,
         min_periods: int,
-        fn_params: tuple[Any, ...],
+        fn_params: tuple[int, ...],
         child: Expr,
     ) -> None:
         self.dtype = dtype
@@ -359,7 +365,7 @@ class GroupedWindow(Expr):
     def __init__(
         self,
         dtype: DataType,
-        options: Any,
+        options: tuple[str, bool, bool, bool],
         named_aggs: Sequence[expr.NamedExpr],
         post: expr.NamedExpr,
         by_count: int,
@@ -464,7 +470,9 @@ class GroupedWindow(Expr):
                     stream=df.stream,
                 ).columns()[0]
             assert isinstance(rank_expr, expr.UnaryFunction)
-            method_str, descending, _ = rank_expr.options
+            method_str, descending, _ = cast(
+                "tuple[str, bool, object]", rank_expr.options
+            )
 
             rank_method = {
                 "average": plc.aggregation.RankMethod.AVERAGE,
@@ -556,7 +564,7 @@ class GroupedWindow(Expr):
                 and v.name == "fill_null_with_strategy"
             ):
                 data_exprs.append(v.children[0].children[0])
-                fill_policies.append(_REPLACE_POLICY[v.options[0]])
+                fill_policies.append(_REPLACE_POLICY[cast("str", v.options[0])])
             else:
                 data_exprs.append(v.children[0])
                 fill_policies.append(None)
@@ -791,8 +799,8 @@ class GroupedWindow(Expr):
             stream=df.stream,
         ).columns()[0]
 
-        request_groups: dict[tuple[int, int, Any], list[expr.NamedExpr]] = defaultdict(
-            list
+        request_groups: dict[tuple[int, int, ClosedInterval], list[expr.NamedExpr]] = (
+            defaultdict(list)
         )
         for ne in op.named_exprs:
             rolling_expr = ne.value
@@ -1335,7 +1343,7 @@ class GroupedWindow(Expr):
                     rank_expr = ne.value
                     assert isinstance(rank_expr, expr.UnaryFunction)
                     (child,) = rank_expr.children
-                    desc = rank_expr.options[1]
+                    desc = cast("bool", rank_expr.options[1])
 
                     order_index = self._build_window_order_index(
                         by_cols,
@@ -1418,7 +1426,7 @@ class GroupedWindow(Expr):
             for ne in fill_named:
                 fill_null_expr = ne.value
                 assert isinstance(fill_null_expr, expr.UnaryFunction)
-                strategy_exprs[fill_null_expr.options[0]].append(ne)
+                strategy_exprs[cast("str", fill_null_expr.options[0])].append(ne)
 
             for strategy, fill_exprs in strategy_exprs.items():
                 names, dtypes, tables = self._apply_unary_op(

@@ -7,21 +7,41 @@ from __future__ import annotations
 
 import hashlib
 import uuid
-from typing import TYPE_CHECKING, Any, ClassVar, TypeVar
+from typing import TYPE_CHECKING, ClassVar, Protocol, cast
 
 from cudf_polars.dsl.traversal import traversal
 
 if TYPE_CHECKING:
+    from _hashlib import HASH
     from collections.abc import Generator, Hashable, Sequence
     from typing import Self
 
 
-__all__: list[str] = ["Node"]
-
-T = TypeVar("T", bound="Node[Any]")
+__all__: list[str] = ["Node", "NodeLike"]
 
 
-def _update_stable_hasher(hasher: Any, obj: Hashable) -> None:
+class NodeLike(Protocol):
+    """Structural type of a node whose children are nodes of the same type."""
+
+    @property
+    def children(self) -> Sequence[Self]:
+        """Child nodes."""
+        ...
+
+    def reconstruct(self, children: Sequence[Self]) -> Self:
+        """Rebuild the node with new children."""
+        ...
+
+    def get_stable_id(self) -> int:
+        """Return a stable identifier for the node."""
+        ...
+
+    def __hash__(self) -> int:
+        """Hash of the node."""
+        ...
+
+
+def _update_stable_hasher(hasher: HASH, obj: Hashable) -> None:
     """
     Feed ``hasher`` a bottom-up structural digest of ``obj``.
 
@@ -43,7 +63,7 @@ def _update_stable_hasher(hasher: Any, obj: Hashable) -> None:
         hasher.update(repr(obj).encode("utf-8"))
 
 
-class Node[T: "Node[Any]"]:
+class Node[T: NodeLike]:
     """
     An abstract node type.
 
@@ -75,7 +95,7 @@ class Node[T: "Node[Any]"]:
     children: tuple[T, ...]
     _non_child: ClassVar[tuple[str, ...]] = ()
 
-    def _ctor_arguments(self, children: Sequence[T]) -> Sequence[Any | T]:
+    def _ctor_arguments(self, children: Sequence[T]) -> Sequence[object]:
         return (*(getattr(self, attr) for attr in self._non_child), *children)
 
     def reconstruct(self, children: Sequence[T]) -> Self:
@@ -93,7 +113,7 @@ class Node[T: "Node[Any]"]:
         """
         return type(self)(*self._ctor_arguments(children))
 
-    def __reduce__(self) -> tuple[Any, ...]:
+    def __reduce__(self) -> tuple[object, ...]:
         """Pickle a Node object."""
         return (
             type(self),
@@ -154,7 +174,9 @@ class Node[T: "Node[Any]"]:
         try:
             return self._stable_plan_id
         except AttributeError:
-            ids = tuple(node.get_stable_id() for node in traversal([self]))
+            ids = tuple(
+                node.get_stable_id() for node in traversal([cast("NodeLike", self)])
+            )
             self._stable_plan_id = uuid.uuid5(uuid.NAMESPACE_URL, str(ids))
             return self._stable_plan_id
 
@@ -206,7 +228,7 @@ class Node[T: "Node[Any]"]:
             self.children = other.children
         return result
 
-    def __eq__(self, other: Any) -> bool:
+    def __eq__(self, other: object) -> bool:
         """
         Equality of expressions.
 
@@ -219,7 +241,7 @@ class Node[T: "Node[Any]"]:
         else:
             return self.is_equal(other)
 
-    def __ne__(self, other: Any) -> bool:
+    def __ne__(self, other: object) -> bool:
         """Inequality of expressions."""
         return not self.__eq__(other)
 
@@ -232,7 +254,7 @@ class Node[T: "Node[Any]"]:
             self._repr_value = f"{type(self).__name__}({args})"
             return self._repr_value
 
-    def __rich_repr__(self) -> Generator[Any, None, None]:
+    def __rich_repr__(self) -> Generator[tuple[str, object] | T, None, None]:
         """Formatting for rich.pretty.pprint."""
         for attr in self._non_child:
             yield attr, getattr(self, attr)

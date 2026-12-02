@@ -16,7 +16,7 @@ import functools
 import operator
 import time
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, cast
 
 import polars as pl
 import polars.selectors as cs
@@ -36,6 +36,8 @@ if TYPE_CHECKING:
     from cudf_polars.typing import Schema
 
 __all__ = ["cpu_evaluate", "evaluate_ir", "expr_to_polars", "is_cpu_capable"]
+
+type _CpuPlan = Callable[[pl.LazyFrame], pl.LazyFrame]
 
 
 @functools.singledispatch
@@ -173,7 +175,7 @@ def _(e: expr.BooleanFunction) -> pl.Expr:
         return _BOOLEAN_FUNCTIONS[e.name](value)
     if e.name is expr.BooleanFunction.Name.IsIn:
         needles, haystack = args
-        (nulls_equal,) = e.options
+        (nulls_equal,) = cast("tuple[bool]", e.options)
         return needles.is_in(haystack, nulls_equal=nulls_equal)
     raise NotImplementedError(f"Boolean function {e.name.name}")
 
@@ -295,7 +297,7 @@ def _conform(df: pl.LazyFrame, schema: Schema) -> pl.LazyFrame:
 
 
 @functools.singledispatch
-def _cpu_plan(node: IR) -> Callable[..., pl.LazyFrame]:  # pragma: no cover
+def _cpu_plan(node: IR) -> _CpuPlan:  # pragma: no cover
     """
     Return a function that evaluates ``node`` on Polars lazy frames.
 
@@ -307,31 +309,31 @@ def _cpu_plan(node: IR) -> Callable[..., pl.LazyFrame]:  # pragma: no cover
 
 
 @_cpu_plan.register
-def _(node: ir.Select) -> Callable[..., pl.LazyFrame]:
+def _(node: ir.Select) -> _CpuPlan:
     exprs = _named(node.exprs)
     return lambda df: _select(df, exprs)
 
 
 @_cpu_plan.register
-def _(node: ir.HStack) -> Callable[..., pl.LazyFrame]:
+def _(node: ir.HStack) -> _CpuPlan:
     exprs = _named(node.columns)
     return lambda df: df.with_columns(exprs)
 
 
 @_cpu_plan.register
-def _(node: ir.Filter) -> Callable[..., pl.LazyFrame]:
+def _(node: ir.Filter) -> _CpuPlan:
     mask = expr_to_polars(node.mask.value)
     return lambda df: df.filter(mask)
 
 
 @_cpu_plan.register
-def _(node: ir.Projection) -> Callable[..., pl.LazyFrame]:
+def _(node: ir.Projection) -> _CpuPlan:
     columns = [_col(name) for name in node.schema]
     return lambda df: _select(df, columns)
 
 
 @_cpu_plan.register
-def _(node: ir.GroupBy) -> Callable[..., pl.LazyFrame]:
+def _(node: ir.GroupBy) -> _CpuPlan:
     keys = _named(node.keys)
     aggs = _named(node.agg_requests)
     maintain_order = node.maintain_order
@@ -345,7 +347,7 @@ def _(node: ir.GroupBy) -> Callable[..., pl.LazyFrame]:
 
 
 @_cpu_plan.register
-def _(node: ir.Sort) -> Callable[..., pl.LazyFrame]:
+def _(node: ir.Sort) -> _CpuPlan:
     by = [expr_to_polars(ne.value) for ne in node.by]
     descending = [o == plc.types.Order.DESCENDING for o in node.order]
     # libcudf places nulls relative to the sort order, Polars absolutely.
@@ -366,7 +368,7 @@ def _(node: ir.Sort) -> Callable[..., pl.LazyFrame]:
 
 
 @_cpu_plan.register
-def _(node: ir.Distinct) -> Callable[..., pl.LazyFrame]:
+def _(node: ir.Distinct) -> _CpuPlan:
     subset = None if node.subset is None else sorted(node.subset)
     # The Polars name of the keep option, the inverse of Distinct._KEEP_MAP.
     keep = {option: name for name, option in ir.Distinct._KEEP_MAP.items()}[node.keep]
@@ -381,12 +383,12 @@ def _(node: ir.Distinct) -> Callable[..., pl.LazyFrame]:
 
 
 @_cpu_plan.register
-def _(node: ir.Slice) -> Callable[..., pl.LazyFrame]:
+def _(node: ir.Slice) -> _CpuPlan:
     offset, length = node.offset, node.length
     return lambda df: df.slice(offset, length)
 
 
-def _cpu_plan_or_none(node: IR) -> Callable[..., pl.LazyFrame] | None:
+def _cpu_plan_or_none(node: IR) -> _CpuPlan | None:
     """
     Return the Polars plan of ``node``, or None if it cannot be converted.
 

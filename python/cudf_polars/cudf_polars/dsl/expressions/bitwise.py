@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from enum import IntEnum, auto
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
 import polars as pl
 
@@ -36,7 +36,7 @@ class BitwiseFunction(Expr):
         TrailingZeros = auto()
 
         @classmethod
-        def from_polars(cls, obj: Any) -> Self:
+        def from_polars(cls, obj: object) -> Self:
             """Convert from polars' `BitwiseFunction`."""
             _, name = str(obj).split(".", maxsplit=1)
             try:
@@ -53,7 +53,7 @@ class BitwiseFunction(Expr):
         self,
         dtype: DataType,
         name: BitwiseFunction.Name,
-        options: tuple[Any, ...],
+        options: tuple[object, ...],
         *children: Expr,
     ) -> None:
         self.dtype = dtype

@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, cast
 
 import polars as pl
 
@@ -14,11 +14,14 @@ from cudf_polars.containers import DataType
 from cudf_polars.dsl import expr, ir
 from cudf_polars.dsl.utils.groupby import rewrite_groupby
 from cudf_polars.dsl.utils.naming import unique_names
+from cudf_polars.typing import Duration
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from cudf_polars.typing import Duration, Schema
+    from polars import _plr as plrs
+
+    from cudf_polars.typing import Schema
 
 __all__ = ["rewrite_groupby_dynamic"]
 
@@ -31,7 +34,7 @@ def _duration_string(duration: Duration) -> str:
     return f"{nanoseconds}ns"
 
 
-def _check_supported(dynamic: Any) -> None:
+def _check_supported(dynamic: plrs._expr_nodes.DynamicGroupOptions) -> None:
     """Validate the supported dynamic-window options."""
     if dynamic.period != dynamic.every:
         raise NotImplementedError("group_by_dynamic with period != every")
@@ -63,16 +66,16 @@ def rewrite_groupby_dynamic(
     keys: Sequence[expr.NamedExpr],
     aggs: Sequence[expr.NamedExpr],
     inp: ir.IR,
-    options: Any,
+    options: plrs._expr_nodes.GroupbyOptions,
 ) -> ir.Select:
     """Rewrite a supported ``group_by_dynamic`` as a grouped truncation."""
-    dynamic = options.dynamic
+    dynamic = cast("plrs._expr_nodes.DynamicGroupOptions", options.dynamic)
     _check_supported(dynamic)
     index_name = dynamic.index_column
     index_dtype = inp.schema[index_name]
     if not isinstance(index_dtype.polars_type, pl.Datetime):
         raise NotImplementedError("group_by_dynamic with a non-Datetime index")
-    every = _duration_string(dynamic.every)
+    every = _duration_string(Duration(dynamic.every))
 
     start_name = next(unique_names((*inp.schema, *schema)))
     start = expr.TemporalFunction(

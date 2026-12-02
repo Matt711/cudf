@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from enum import IntEnum, auto
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
 import polars as pl
 
@@ -75,7 +75,7 @@ class ListFunction(Expr):
         self,
         dtype: DataType,
         name: ListFunction.Name,
-        options: tuple[Any, ...],
+        options: tuple[object, ...],
         *children: Expr,
     ) -> None:
         self.dtype = dtype

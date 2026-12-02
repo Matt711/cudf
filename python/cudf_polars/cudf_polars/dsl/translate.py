@@ -10,7 +10,7 @@ import json
 from contextlib import AbstractContextManager, nullcontext
 from functools import singledispatch
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, assert_never, cast
+from typing import TYPE_CHECKING, assert_never, cast
 
 import polars as pl
 
@@ -169,7 +169,7 @@ def _unsupported_fill_over_window(value: expr.Expr) -> bool:
         return False
     windowed = [
         node
-        for node in traversal([value])
+        for node in traversal(cast("Sequence[expr.Expr]", [value]))
         if isinstance(node, expr.UnaryFunction)
         and node.name in {"rank", "cum_sum", "shift", "shift_and_fill"}
     ]
@@ -184,7 +184,7 @@ def _unsupported_fill_over_window(value: expr.Expr) -> bool:
     )
 
 
-def _is_len_sum_uint128_node(visitor: NodeTraverser, node: Any) -> bool:
+def _is_len_sum_uint128_node(visitor: NodeTraverser, node: object) -> bool:
     """
     Whether ``node`` is part of polars' ``col("len").cast(UInt128).sum()``.
 
@@ -479,7 +479,7 @@ class set_node(AbstractContextManager[None]):
         self.visitor.set_node(self.n)
         self.n = n
 
-    def __exit__(self, *args: Any) -> None:
+    def __exit__(self, *args: object) -> None:
         self.visitor.set_node(self.n)
 
 
@@ -498,7 +498,7 @@ class set_expr_context(AbstractContextManager[None]):
         self._prev = self.translator._expr_context
         self.translator._expr_context = self.ctx
 
-    def __exit__(self, *args: Any) -> None:
+    def __exit__(self, *args: object) -> None:
         assert self._prev is not None
         self.translator._expr_context = self._prev
 
@@ -562,12 +562,12 @@ class set_internal_name_gen(AbstractContextManager[None]):
         self._prev = self.translator._internal_name_gen
         self.translator._internal_name_gen = unique_names(self.schema)
 
-    def __exit__(self, *args: Any) -> None:
+    def __exit__(self, *args: object) -> None:
         self.translator._internal_name_gen = self._prev
 
 
 @singledispatch
-def _translate_ir(node: Any, translator: Translator, schema: Schema) -> ir.IR:
+def _translate_ir(node: object, translator: Translator, schema: Schema) -> ir.IR:
     raise NotImplementedError(
         f"Translation for {type(node).__name__}"
     )  # pragma: no cover
@@ -1384,7 +1384,7 @@ def _contains_time_input(node: expr.Expr) -> bool:
     )
 
 
-def _contains_nested_lists(val: Any) -> bool:
+def _contains_nested_lists(val: Sequence[object] | None) -> bool:
     if not val:
         return False
     return any(isinstance(_, list) for _ in val)
@@ -1403,7 +1403,7 @@ _LIST_LITERAL_CONSUMERS = frozenset(
 
 @singledispatch
 def _translate_expr(
-    node: Any, translator: Translator, dtype: DataType, schema: Schema
+    node: object, translator: Translator, dtype: DataType, schema: Schema
 ) -> expr.Expr:
     raise NotImplementedError(
         f"Translation for {type(node).__name__}"
@@ -2039,8 +2039,8 @@ def _(
     assert isinstance(length, expr.Literal)
     return expr.Slice(
         dtype,
-        offset.value,
-        length.value,
+        cast("int", offset.value),
+        cast("int | None", length.value),
         translator.translate_expr(n=node.input, schema=schema),
     )
 

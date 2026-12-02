@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import itertools
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import polars as pl
 
@@ -55,7 +55,7 @@ def deletion_mask(
     Boolean column that is true for the rows to keep.
     """
     positions: list[plc.Column] = []
-    puffin_cache: dict[str, dict[str, pa.ChunkedArray[Any]]] = {}
+    puffin_cache: dict[str, dict[str, pa.ChunkedArray[pa.Scalar[pa.DataType]]]] = {}
     offset = 0
     for index, (path, num_rows) in enumerate(zip(paths, rows_per_path, strict=True)):
         selection = lake_options.delta_selections.get(index)
@@ -188,7 +188,7 @@ def _iceberg_positions(
     index: int,
     path: str,
     lake_options: LakehouseScanOptions,
-    puffin_cache: dict[str, dict[str, pa.ChunkedArray[Any]]],
+    puffin_cache: dict[str, dict[str, pa.ChunkedArray[pa.Scalar[pa.DataType]]]],
     *,
     stream: Stream,
 ) -> plc.Column | None:

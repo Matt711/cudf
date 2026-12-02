@@ -8,7 +8,7 @@ from __future__ import annotations
 import itertools
 from decimal import Decimal
 from functools import partial
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import polars as pl
 
@@ -50,7 +50,7 @@ def _contains_window_only_unary(value: expr.Expr) -> bool:
     )
 
 
-def replace_nulls(col: expr.Expr, value: Any, *, is_top: bool) -> expr.Expr:
+def replace_nulls(col: expr.Expr, value: object, *, is_top: bool) -> expr.Expr:
     """
     Replace nulls with the given scalar if at top level.
 

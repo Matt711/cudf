@@ -19,7 +19,7 @@ nvtx_annotate_cudf_polars: _NvtxAnnotate = functools.partial(
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from typing import Any, Protocol
+    from typing import Protocol
 
     import cudf_polars.containers
     from cudf_polars.dsl import ir
@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     class _NvtxAnnotation(Protocol):
         """An NVTX range, usable as a decorator or a context manager."""
 
-        def __call__[F: Callable[..., Any]](self, func: F, /) -> F: ...
+        def __call__[**P, R](self, func: Callable[P, R], /) -> Callable[P, R]: ...
         def __enter__(self) -> None: ...
         def __exit__(self, *exc: object) -> None: ...
 

@@ -5,20 +5,20 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, TypedDict
+from typing import TYPE_CHECKING, TypedDict
 
 from cudf_polars.dsl.traversal import CachingVisitor, reuse_if_unchanged
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
-    from cudf_polars.dsl.nodebase import Node
+    from cudf_polars.dsl.nodebase import NodeLike
     from cudf_polars.typing import GenericTransformer, NodeT
 
 __all__ = ["replace"]
 
 
-class State[N: Node[Any]](TypedDict):
+class State[N: NodeLike](TypedDict):
     """
     State used when replacing nodes in expressions.
 

@@ -7,7 +7,7 @@ from __future__ import annotations
 import dataclasses
 import itertools
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, ClassVar, cast
+from typing import TYPE_CHECKING, ClassVar, Literal, cast
 
 import polars as pl
 
@@ -23,15 +23,31 @@ from cudf_polars.utils.uri import strip_file_uri
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
 
+    from polars import _plr as plrs
+
     from rmm.pylibrmm.stream import Stream
 
     from cudf_polars.containers import DataType
     from cudf_polars.dsl.utils.io import CachedParquetInfo
     from cudf_polars.typing import Schema
 
-    _ElementLayout = tuple[
-        str, plc.io.parquet_metadata.PhysicalType, int, int, tuple[Any, ...] | None
+    _LogicalLayout = tuple[
+        plc.io.parquet_metadata.LogicalTypeId,
+        tuple[int, int] | None,
+        plc.io.parquet_metadata.TimeUnit | None,
+        tuple[int, bool] | None,
     ]
+    _ElementLayout = tuple[
+        str, plc.io.parquet_metadata.PhysicalType, int, int, _LogicalLayout | None
+    ]
+    _ColumnKey = str | int | None
+    type _PolarsIcebergType = (
+        tuple[Literal["primitive"], object]
+        | tuple[Literal["list"], _PolarsIcebergColumn]
+        | tuple[Literal["map"], _PolarsIcebergColumn, _PolarsIcebergColumn]
+        | tuple[Literal["struct"], dict[int, _PolarsIcebergColumn]]
+    )
+    type _PolarsIcebergColumn = tuple[str, int, _PolarsIcebergType]
     _Layout = tuple[_ElementLayout, ...]
     _FieldIds = tuple[int | None, tuple["_FieldIds", ...]]
     _HybridRead = Callable[
@@ -87,7 +103,7 @@ class IcebergColumn:
     )
 
     @classmethod
-    def from_polars(cls, spec: tuple[str, int, tuple[Any, ...]]) -> IcebergColumn:
+    def from_polars(cls, spec: _PolarsIcebergColumn) -> IcebergColumn:
         """
         Build from the nested tuples polars uses for an Iceberg column.
 
@@ -105,13 +121,13 @@ class IcebergColumn:
         The parsed column.
         """
         name, physical_id, type_ = spec
-        kind, *rest = type_
-        if kind == "primitive":
+        kind = type_[0]
+        if type_[0] == "primitive":
             children: tuple[IcebergColumn, ...] = ()
-        elif kind == "struct":
-            children = tuple(cls.from_polars(child) for child in rest[0].values())
-        elif kind in ("list", "map"):
-            children = tuple(cls.from_polars(child) for child in rest)
+        elif type_[0] == "struct":
+            children = tuple(cls.from_polars(child) for child in type_[1].values())
+        elif type_[0] == "list" or type_[0] == "map":
+            children = tuple(cls.from_polars(child) for child in type_[1:])
         else:  # pragma: no cover; Iceberg schemas only produce the kinds above
             raise NotImplementedError(f"Unhandled Iceberg column type {kind!r}")
         return cls(name=name, physical_id=physical_id, kind=kind, children=children)
@@ -205,7 +221,7 @@ class LakehouseScanOptions:
 
     @classmethod
     def from_file_options(
-        cls, file_options: Any, paths: Sequence[str]
+        cls, file_options: plrs._ir_nodes.PyFileOptions, paths: Sequence[str]
     ) -> LakehouseScanOptions | None:
         """
         Build from the ``file_options`` of a polars ``Scan`` node.
@@ -438,7 +454,7 @@ class LakehouseScanOptions:
             )
         )
 
-    def __eq__(self, other: Any) -> bool:
+    def __eq__(self, other: object) -> bool:
         """Whether two sets of options agree."""
         return (
             isinstance(other, LakehouseScanOptions)
@@ -520,7 +536,7 @@ def read_lake_files(
         if with_columns is None
         else frozenset(schema).intersection(with_columns)
     )
-    wanted: dict[Any, str]
+    wanted: dict[_ColumnKey, str]
     if lake_options.columns is not None:
         wanted = {
             column.physical_id: column.name
@@ -565,7 +581,9 @@ def read_lake_files(
         # TODO: https://github.com/NVIDIA/cudf/issues/25120. Ensure that predicate
         # pushdown is still applied when the predicate is on a removed column.
         fallback_values = {
-            key: lake_options.partition_values[key].slice(start, stop - start)
+            key: lake_options.partition_values[cast("int", key)].slice(
+                start, stop - start
+            )
             for key in wanted
             if key not in present and key in lake_options.partition_values
         }
@@ -648,14 +666,14 @@ class _Footer:
     """What the parquet footer of one data file says about its columns."""
 
     names: tuple[str, ...]
-    keys: tuple[Any, ...]
+    keys: tuple[_ColumnKey, ...]
     signatures: tuple[_Layout, ...]
     field_ids: tuple[_FieldIds | None, ...]
     num_rows: int
 
     def group_key(
-        self, wanted: Mapping[Any, str]
-    ) -> tuple[tuple[Any, ...], tuple[tuple[_Layout, _FieldIds | None], ...]]:
+        self, wanted: Mapping[_ColumnKey, str]
+    ) -> tuple[tuple[_ColumnKey, ...], tuple[tuple[_Layout, _FieldIds | None], ...]]:
         """
         Key on which consecutive files can be read together.
 
@@ -802,8 +820,8 @@ def _group_filter(
     predicate_columns: Mapping[str, expr.Col],
     path: str,
     footer: _Footer,
-    read_keys: Sequence[Any],
-    wanted: Mapping[Any, str],
+    read_keys: Sequence[_ColumnKey],
+    wanted: Mapping[_ColumnKey, str],
     schema: Schema,
     *,
     stream: Stream,
@@ -940,8 +958,8 @@ def _cast_to_table_type(
         ]
     else:
         file_fields: Sequence[_FieldIds | None]
-        incoming_keys: list[Any]
-        target_fields: list[tuple[Any, IcebergColumn | None]]
+        incoming_keys: list[_ColumnKey]
+        target_fields: list[tuple[_ColumnKey, IcebergColumn | None]]
         if mapping is None:
             file_fields = [None] * len(children)
             incoming_keys = [field_name for field_name, _ in children]
@@ -1030,13 +1048,13 @@ def _null_column(dtype: DataType, size: int, *, stream: Stream) -> plc.Column:
 
 def _read_group(
     paths: Sequence[str],
-    present: Sequence[Any],
+    present: Sequence[_ColumnKey],
     footer: _Footer,
     rows_per_path: Sequence[int],
-    wanted: Mapping[Any, str],
+    wanted: Mapping[_ColumnKey, str],
     schema: Schema,
     lake_options: LakehouseScanOptions,
-    fallback_values: Mapping[Any, pl.Series],
+    fallback_values: Mapping[_ColumnKey, pl.Series],
     filters: plc.expressions.Expression | None,
     source_offset: int | None,
     *,
@@ -1100,7 +1118,9 @@ def _read_group(
         was read from, or ``None`` when ``source_offset`` is ``None``. Its
         data is valid on ``stream``.
     """
-    read: dict[Any, tuple[plc.Column, Sequence[plc.io.types.ColumnNameSpec]]] = {}
+    read: dict[
+        _ColumnKey, tuple[plc.Column, Sequence[plc.io.types.ColumnNameSpec]]
+    ] = {}
     num_rows = sum(rows_per_path)
     source_index: plc.Column | None = None
     if present:
@@ -1190,7 +1210,9 @@ def _read_group(
                 column,
                 children,
                 dtype,
-                None if field_ids is None else (field_ids, iceberg_columns[key]),
+                None
+                if field_ids is None
+                else (field_ids, iceberg_columns[cast("int", key)]),
                 stream=stream,
             )
             frame_columns.append(Column(obj, name=name, dtype=dtype))
@@ -1200,7 +1222,7 @@ def _read_group(
             raise pl.exceptions.ComputeError(
                 "failed to resolve Iceberg column mapping: "
                 "error loading identity transform value from metadata for "
-                f"missing field: {lake_options.partition_errors[key]}"
+                f"missing field: {lake_options.partition_errors[cast('int', key)]}"
             )
         elif key in fallback_values:
             (obj,) = plc.filling.repeat(
@@ -1214,7 +1236,11 @@ def _read_group(
                 Column(obj, name=name, dtype=dtype).astype(dtype, stream)
             )
         else:
-            default = lake_options.initial_defaults.get(key) if by_field_id else None
+            default = (
+                lake_options.initial_defaults.get(cast("int", key))
+                if by_field_id
+                else None
+            )
             if default is None:
                 obj = _null_column(dtype, num_rows, stream=stream)
                 frame_columns.append(Column(obj, name=name, dtype=dtype))

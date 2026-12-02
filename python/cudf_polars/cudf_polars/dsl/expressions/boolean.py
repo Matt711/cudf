@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from enum import IntEnum, auto
 from functools import partial, reduce
-from typing import TYPE_CHECKING, Any, ClassVar, cast
+from typing import TYPE_CHECKING, ClassVar, cast
 
 import polars as pl
 from polars.exceptions import ComputeError, InvalidOperationError
@@ -91,7 +91,7 @@ class BooleanFunction(Expr):
         self,
         dtype: DataType,
         name: BooleanFunction.Name,
-        options: tuple[Any, ...],
+        options: tuple[object, ...],
         *children: Expr,
     ) -> None:
         self.dtype = dtype
@@ -142,7 +142,7 @@ class BooleanFunction(Expr):
             # One list per row, rather than a single list to test membership of.
             raise NotImplementedError("is_in with a per-row list haystack")
         if self.name is BooleanFunction.Name.IsClose:
-            abs_tol, rel_tol, _ = self.options
+            abs_tol, rel_tol, _ = cast("tuple[float, float, object]", self.options)
             if abs_tol < 0.0:
                 raise ComputeError(f"`abs_tol` must be non-negative but got {abs_tol}")
             if rel_tol < 0.0:

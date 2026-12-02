@@ -31,8 +31,8 @@ from functools import cache
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
-    Any,
     ClassVar,
+    Protocol,
     assert_never,
     cast,
     overload,
@@ -77,11 +77,13 @@ if TYPE_CHECKING:
         Hashable,
         Iterable,
         Iterator,
+        Mapping,
         Sequence,
     )
-    from typing import Literal, Self
+    from typing import Literal, NotRequired, Self, TypedDict
 
     from polars import _plr as polars
+    from polars.io.plugins import IOSourceScanFunction
 
     from rapidsmpf.statistics import Statistics
     from rmm.pylibrmm.stream import Stream
@@ -98,6 +100,77 @@ if TYPE_CHECKING:
     from cudf_polars.streaming.rank_aware_source import RankAwareSource
     from cudf_polars.typing import CSECache, ClosedInterval, Schema, Slice as Zlice
     from cudf_polars.utils.config import ParquetOptions
+
+    class _CommentPrefix(TypedDict, total=False):
+        Single: int
+        Multi: str
+
+    class _CsvParseOptions(TypedDict):
+        separator: int
+        quote_char: int | None
+        eol_char: int
+        null_values: dict[str, str | list[str]] | None
+        comment_prefix: _CommentPrefix | None
+        decimal_comma: bool
+        encoding: NotRequired[str]
+
+    class _ReaderOptions(TypedDict, total=False):
+        parse_options: _CsvParseOptions
+        has_header: bool
+        schema: dict[str, dict[str, object]] | None
+        column_names_overwrite: list[str] | None
+        extra_columns: str
+        skip_rows: int
+        skip_lines: int
+        skip_rows_after_header: int
+        ignore_errors: bool
+
+    class _ScanCloudOptions(TypedDict, total=False):
+        config: dict[str, list[tuple[str, str]]] | None
+
+    class _CsvSerializeOptions(TypedDict):
+        null: str
+        line_terminator: str
+        separator: int
+        quote_style: str
+        quote_char: int
+        date_format: str | None
+        time_format: str | None
+        datetime_format: str | None
+        float_scientific: bool | None
+        float_precision: int | None
+
+    class _SinkOptions(TypedDict, total=False):
+        sync_on_close: str | None
+        maintain_order: bool
+        mkdir: bool
+        serialize_options: _CsvSerializeOptions
+        include_header: bool
+        include_bom: bool
+        compression: str | dict[str, int | None]
+        data_page_size: int | None
+        row_group_size: int | None
+
+    type _PythonScanOptions = tuple[IOSourceScanFunction, list[str] | None, str, int]
+    type _JoinOptions = tuple[
+        Literal["Inner", "Left", "Right", "Full", "Semi", "Anti", "Cross"],
+        bool,
+        Zlice | None,
+        str,
+        bool,
+        Literal["none", "left", "right", "left_right", "right_left"],
+    ]
+
+
+class _PairJoin(Protocol):
+    def __call__(
+        self,
+        left_keys: plc.Table,
+        right_keys: plc.Table,
+        nulls_equal: plc.types.NullEquality,
+        stream: Stream | None = None,
+    ) -> tuple[plc.Column, plc.Column]: ...
+
 
 __all__ = [
     "IR",
@@ -287,7 +360,7 @@ class IR(Node["IR"]):
     _non_child: ClassVar[tuple[str, ...]] = ("schema",)
     # Concrete classes should set this up with the arguments that will
     # be passed to do_evaluate.
-    _non_child_args: tuple[Any, ...]
+    _non_child_args: tuple[object, ...]
     # The number of non-child arguments to pass to do_evaluate.
     _n_non_child_args: ClassVar[int]
     # Class-level opt-in for :attr:`preserves_output_order`.
@@ -417,12 +490,17 @@ class PythonScan(IR):
     __slots__ = ("options", "predicate")
     _non_child = ("schema", "options", "predicate")
     _n_non_child_args = 3
-    options: Any
+    options: _PythonScanOptions
     """Arbitrary options."""
     predicate: expr.NamedExpr | None
     """Filter to apply to the constructed dataframe before returning it."""
 
-    def __init__(self, schema: Schema, options: Any, predicate: expr.NamedExpr | None):
+    def __init__(
+        self,
+        schema: Schema,
+        options: _PythonScanOptions,
+        predicate: expr.NamedExpr | None,
+    ):
         self.schema = schema
         self.options = options
         self.predicate = predicate
@@ -443,7 +521,7 @@ class PythonScan(IR):
 
     @staticmethod
     def run_source_function(
-        options: Any,
+        options: _PythonScanOptions,
         schema: Schema,
         *,
         rank_aware_source: RankAwareSource | None = None,
@@ -593,7 +671,7 @@ class PythonScan(IR):
     def do_evaluate(
         cls,
         schema: Schema,
-        options: Any,
+        options: _PythonScanOptions,
         predicate: expr.NamedExpr | None,
         *,
         context: IRExecutionContext,
@@ -734,9 +812,9 @@ class Scan(IR):
     _n_non_child_args = 14
     typ: str
     """What type of file are we reading? Parquet, CSV, etc..."""
-    reader_options: dict[str, Any]
+    reader_options: _ReaderOptions
     """Reader-specific options, as dictionary."""
-    cloud_options: dict[str, Any] | None
+    cloud_options: _ScanCloudOptions | None
     """Cloud-related authentication options, currently ignored."""
     paths: list[str]
     """List of paths to read from."""
@@ -770,8 +848,8 @@ class Scan(IR):
         self,
         schema: Schema,
         typ: str,
-        reader_options: dict[str, Any],
-        cloud_options: dict[str, Any] | None,
+        reader_options: _ReaderOptions,
+        cloud_options: _ScanCloudOptions | None,
         paths: list[str],
         with_columns: list[str] | None,
         skip_rows: int,
@@ -1188,7 +1266,7 @@ class Scan(IR):
         cls,
         schema: Schema,
         typ: str,
-        reader_options: dict[str, Any],
+        reader_options: _ReaderOptions,
         paths: list[str],
         with_columns: list[str] | None,
         skip_rows: int,
@@ -1260,10 +1338,10 @@ class Scan(IR):
                 ((typ, nulls),) = parse_options["null_values"].items()
                 if typ == "AllColumnsSingle":
                     # Single value
-                    null_values.append(nulls)
+                    null_values.append(cast("str", nulls))
                 else:
                     # List of values
-                    null_values.extend(nulls)
+                    null_values.extend(cast("list[str]", nulls))
             if parse_options["comment_prefix"] is not None:
                 comment = chr(parse_options["comment_prefix"]["Single"])
             else:
@@ -1633,7 +1711,7 @@ class Scan(IR):
             if missing := [name for name in col_order if name not in df.column_map]:
                 # The reader drops columns that are not in the data; polars
                 # fills the columns of a user-provided schema with nulls.
-                nulls = pl.DataFrame(
+                null_columns = pl.DataFrame(
                     {
                         name: pl.Series(
                             name, [None] * df.num_rows, dtype=schema[name].polars_type
@@ -1642,7 +1720,8 @@ class Scan(IR):
                     }
                 )
                 df = df.with_columns(
-                    DataFrame.from_polars(nulls, stream=stream).columns, stream=stream
+                    DataFrame.from_polars(null_columns, stream=stream).columns,
+                    stream=stream,
                 )
             df = df.select(col_order)
         else:
@@ -1751,9 +1830,9 @@ class Sink(IR):
     """The path to write to"""
     parquet_options: ParquetOptions
     """GPU-specific configuration options"""
-    cloud_options: dict[str, Any] | None
+    cloud_options: dict[str, object] | None
     """Cloud-related authentication options, currently ignored."""
-    options: dict[str, Any]
+    options: dict[str, object]
     """Sink options from Polars"""
 
     def __init__(
@@ -1762,8 +1841,8 @@ class Sink(IR):
         kind: str,
         path: str,
         parquet_options: ParquetOptions,
-        options: dict[str, Any],
-        cloud_options: dict[str, Any],
+        options: dict[str, object],
+        cloud_options: dict[str, object],
         df: IR,
     ):
         self.schema = schema
@@ -1781,7 +1860,8 @@ class Sink(IR):
             raise NotImplementedError(
                 "Write to cloud storage"
             )  # pragma: no cover; no test yet
-        sync_on_close = options.get("sync_on_close")
+        sink_options = cast("_SinkOptions", options)
+        sync_on_close = sink_options.get("sync_on_close")
         if sync_on_close not in {"None", None}:
             raise NotImplementedError(
                 f"sync_on_close='{sync_on_close}' is not supported."
@@ -1796,8 +1876,9 @@ class Sink(IR):
                 raise NotImplementedError(
                     "Contains unsupported types for CSV writing"
                 )  # pragma: no cover
-            serialize = options["serialize_options"]
-            if options["include_bom"]:
+            serialize = sink_options["serialize_options"]
+            serialize_values: Mapping[str, object] = serialize
+            if sink_options["include_bom"]:
                 raise NotImplementedError("include_bom is not supported.")
             for key in (
                 "date_format",
@@ -1806,28 +1887,28 @@ class Sink(IR):
                 "float_scientific",
                 "float_precision",
             ):
-                if serialize[key] is not None:
+                if serialize_values[key] is not None:
                     raise NotImplementedError(f"{key} is not supported.")
             if serialize["quote_style"] != "Necessary":
                 raise NotImplementedError("Only quote_style='Necessary' is supported.")
             if chr(serialize["quote_char"]) != '"':
                 raise NotImplementedError("Only quote_char='\"' is supported.")
         elif kind == "Parquet":
-            compression = options["compression"]
+            compression = sink_options["compression"]
             if isinstance(compression, dict):
                 if len(compression) != 1:
                     raise NotImplementedError(
                         "Compression dict with more than one entry."
                     )  # pragma: no cover
                 compression, compression_level = next(iter(compression.items()))
-                options["compression"] = compression
+                sink_options["compression"] = compression
                 if compression_level is not None:
                     raise NotImplementedError(
                         "Setting compression_level is not supported."
                     )
             if compression == "Lz4Raw":
                 compression = "Lz4"
-                options["compression"] = compression
+                sink_options["compression"] = compression
             if (
                 compression != "Uncompressed"
                 and not plc.io.parquet.is_supported_write_parquet(
@@ -1875,14 +1956,15 @@ class Sink(IR):
 
     @classmethod
     def _write_csv(
-        cls, target: plc.io.SinkInfo, options: dict[str, Any], df: DataFrame
+        cls, target: plc.io.SinkInfo, options: dict[str, object], df: DataFrame
     ) -> None:
         """Write CSV data to a sink."""
-        serialize = options["serialize_options"]
+        csv_options = cast("_SinkOptions", options)
+        serialize = csv_options["serialize_options"]
         csv_writer_options = (
             plc.io.csv.CsvWriterOptions.builder(target, df.table)
-            .include_header(options["include_header"])
-            .names(df.column_names if options["include_header"] else [])
+            .include_header(csv_options["include_header"])
+            .names(df.column_names if csv_options["include_header"] else [])
             .na_rep(serialize["null"])
             .line_terminator(serialize["line_terminator"])
             .inter_column_delimiter(chr(serialize["separator"]))
@@ -1919,37 +2001,38 @@ class Sink(IR):
     @staticmethod
     def _apply_parquet_writer_options(
         builder: plc.io.parquet.ChunkedParquetWriterOptionsBuilder,
-        options: dict[str, Any],
+        options: dict[str, object],
     ) -> plc.io.parquet.ChunkedParquetWriterOptionsBuilder: ...
 
     @overload
     @staticmethod
     def _apply_parquet_writer_options(
         builder: plc.io.parquet.ParquetWriterOptionsBuilder,
-        options: dict[str, Any],
+        options: dict[str, object],
     ) -> plc.io.parquet.ParquetWriterOptionsBuilder: ...
 
     @staticmethod
     def _apply_parquet_writer_options(
         builder: plc.io.parquet.ChunkedParquetWriterOptionsBuilder
         | plc.io.parquet.ParquetWriterOptionsBuilder,
-        options: dict[str, Any],
+        options: dict[str, object],
     ) -> (
         plc.io.parquet.ChunkedParquetWriterOptionsBuilder
         | plc.io.parquet.ParquetWriterOptionsBuilder
     ):
         """Apply writer options to the builder."""
-        compression = options.get("compression")
+        writer_options = cast("_SinkOptions", options)
+        compression = cast("str | None", writer_options.get("compression"))
         if compression and compression != "Uncompressed":
             compression_type = getattr(
                 plc.io.types.CompressionType, compression.upper()
             )
             builder = builder.compression(compression_type)
 
-        if (data_page_size := options.get("data_page_size")) is not None:
+        if (data_page_size := writer_options.get("data_page_size")) is not None:
             builder = builder.max_page_size_bytes(data_page_size)
 
-        if (row_group_size := options.get("row_group_size")) is not None:
+        if (row_group_size := writer_options.get("row_group_size")) is not None:
             builder = builder.row_group_size_rows(row_group_size)
 
         return builder
@@ -1959,7 +2042,7 @@ class Sink(IR):
         cls,
         target: plc.io.SinkInfo,
         parquet_options: ParquetOptions,
-        options: dict[str, Any],
+        options: dict[str, object],
         df: DataFrame,
     ) -> None:
         metadata: plc.io.types.TableInputMetadata = cls._make_parquet_metadata(df)
@@ -2014,7 +2097,7 @@ class Sink(IR):
         kind: str,
         path: str,
         parquet_options: ParquetOptions,
-        options: dict[str, Any],
+        options: dict[str, object],
         df: DataFrame,
         *,
         context: IRExecutionContext,
@@ -2116,7 +2199,7 @@ class DataFrameScan(IR):
     __slots__ = ("_id_for_hash", "df", "projection")
     _non_child = ("schema", "df", "projection")
     _n_non_child_args = 3
-    df: Any
+    df: polars.PyDataFrame
     """Polars internal PyDataFrame object."""
     projection: tuple[str, ...] | None
     """List of columns to project out."""
@@ -2126,7 +2209,7 @@ class DataFrameScan(IR):
     def __init__(
         self,
         schema: Schema,
-        df: Any,
+        df: polars.PyDataFrame,
         projection: Sequence[str] | None,
     ):
         self.schema = schema
@@ -2169,7 +2252,7 @@ class DataFrameScan(IR):
         node._id_for_hash = id_for_hash
         return node
 
-    def __reduce__(self) -> tuple[Any, ...]:  # pragma: no cover
+    def __reduce__(self) -> tuple[object, ...]:  # pragma: no cover
         """Pickle a DataFrameScan object."""
         return (
             self._reconstruct,
@@ -2209,14 +2292,13 @@ class DataFrameScan(IR):
     def do_evaluate(
         cls,
         schema: Schema,
-        df: Any,
+        df: pl.DataFrame,
         projection: tuple[str, ...] | None,
         *,
         context: IRExecutionContext,
     ) -> DataFrame:
         """Evaluate and return a dataframe."""
-        pl_df = pl.DataFrame._from_pydf(df) if not isinstance(df, pl.DataFrame) else df
-        height = pl_df.height
+        height = df.height
 
         if projection is not None:
             df = df.select(projection)
@@ -2760,7 +2842,7 @@ class GroupBy(IR):
     def _get_key_permutation_map(
         target_keys: plc.Table,
         source_keys: plc.Table,
-        stream: Any,
+        stream: Stream,
     ) -> plc.Column:
         """Return a source gather map for key tables that are permutations."""
         target_order, source_order = plc.join.inner_join(
@@ -3210,7 +3292,7 @@ class ConditionalJoin(IR):
                 )  # pragma: no cover; polars never delivers expressions we can't handle
             self.ast = ast_result
 
-        def __reduce__(self) -> tuple[Any, ...]:
+        def __reduce__(self) -> tuple[object, ...]:
             """Pickle a Predicate object."""
             return (type(self), (self.predicate,))
 
@@ -3574,14 +3656,7 @@ class Join(IR):
     Optional extra condition (inner joins only) that a pair of rows must
     satisfy to match, evaluated while joining.
     """
-    options: tuple[
-        Literal["Inner", "Left", "Right", "Full", "Semi", "Anti", "Cross"],
-        bool,
-        Zlice | None,
-        str,
-        bool,
-        Literal["none", "left", "right", "left_right", "right_left"],
-    ]
+    options: _JoinOptions
     """
     tuple of options:
     - how: join type
@@ -3610,7 +3685,7 @@ class Join(IR):
         schema: Schema,
         left_on: Sequence[expr.NamedExpr],
         right_on: Sequence[expr.NamedExpr],
-        options: Any,
+        options: _JoinOptions,
         predicate: JoinPredicate | None,
         left: IR,
         right: IR,
@@ -3643,7 +3718,9 @@ class Join(IR):
     @cache
     def _semi_joiner(
         how: Literal["Semi", "Anti"],
-    ) -> Callable[..., plc.Column]:
+    ) -> Callable[
+        [plc.Table, plc.Table, plc.types.NullEquality, Stream | None], plc.Column
+    ]:
         """Return the libcudf join that produces the left gather map of a semi or anti join."""
         if how == "Semi":
             return plc.join.left_semi_join
@@ -3656,7 +3733,7 @@ class Join(IR):
     def _pair_joiner(
         how: Literal["Inner", "Left", "Right", "Full"],
     ) -> tuple[
-        Callable[..., tuple[plc.Column, plc.Column]],
+        _PairJoin,
         plc.copying.OutOfBoundsPolicy,
         plc.copying.OutOfBoundsPolicy,
     ]:
@@ -3816,14 +3893,7 @@ class Join(IR):
         cls,
         left_on_exprs: Sequence[expr.NamedExpr],
         right_on_exprs: Sequence[expr.NamedExpr],
-        options: tuple[
-            Literal["Inner", "Left", "Right", "Full", "Semi", "Anti", "Cross"],
-            bool,
-            Zlice | None,
-            str,
-            bool,
-            Literal["none", "left", "right", "left_right", "right_left"],
-        ],
+        options: _JoinOptions,
         predicate_args: tuple[
             ConditionalJoin.Predicate,
             tuple[expr.NamedExpr, ...],
@@ -4439,7 +4509,7 @@ class MapFunction(IR):
     _n_non_child_args = 3
     name: str
     """Name of the function to apply"""
-    options: Any
+    options: Sequence[object]
     """Arbitrary name-specific options"""
 
     _NAMES: ClassVar[frozenset[str]] = frozenset(
@@ -4454,7 +4524,7 @@ class MapFunction(IR):
         ]
     )
 
-    def __init__(self, schema: Schema, name: str, options: Any, df: IR):
+    def __init__(self, schema: Schema, name: str, options: Sequence[object], df: IR):
         self.schema = schema
         self.name = name
         self.options = options
@@ -4474,9 +4544,11 @@ class MapFunction(IR):
             )
         if self.name == "explode":
             if len(self.options) == 1:
-                (to_explode,) = self.options
+                (to_explode,) = cast("tuple[Sequence[str]]", self.options)
             else:
-                (to_explode, _, keep_nulls) = self.options
+                (to_explode, _, keep_nulls) = cast(
+                    "tuple[Sequence[str], object, bool]", self.options
+                )
                 if not keep_nulls:
                     raise NotImplementedError(
                         "Explode an empty or null list/array"
@@ -4492,7 +4564,10 @@ class MapFunction(IR):
                 raise NotImplementedError("Explode on Array is not supported")
             self.options = (tuple(to_explode),)
         elif self.name == "unpivot":
-            indices, pivotees, variable_name, value_name = self.options
+            indices, pivotees, variable_name, value_name = cast(
+                "tuple[Sequence[str], Sequence[str], str | None, str | None]",
+                self.options,
+            )
             value_name = "value" if value_name is None else value_name
             variable_name = "variable" if variable_name is None else variable_name
             if not all(
@@ -4510,7 +4585,7 @@ class MapFunction(IR):
                 value_name,
             )
         elif self.name == "row_index":
-            col_name, offset = options
+            col_name, offset = cast("tuple[str, int]", options)
             self.options = (col_name, offset)
         elif self.name == "fast_count":
             # TODO: Remove this once all scan types support projections
@@ -4523,14 +4598,18 @@ class MapFunction(IR):
             )  # pragma: no cover
         elif self.name == "hint_sorted":
             if len(options) == 3:
-                column_names, descending, nulls_last = options
+                column_names, descending, nulls_last = cast(
+                    "tuple[Sequence[str], Sequence[bool], Sequence[bool]]", options
+                )
                 self.options = (
                     tuple(column_names),
                     tuple(bool(value) for value in descending),
                     tuple(bool(value) for value in nulls_last),
                 )
             else:
-                (sorted_info,) = options
+                (sorted_info,) = cast(
+                    "tuple[Sequence[tuple[str, bool, bool]]]", options
+                )
                 column_names = []
                 descending = []
                 nulls_last = []
@@ -4576,7 +4655,7 @@ class MapFunction(IR):
         cls,
         schema: Schema,
         name: str,
-        options: Any,
+        options: Sequence[object],
         df: DataFrame,
         *,
         context: IRExecutionContext,
@@ -4587,7 +4666,7 @@ class MapFunction(IR):
             # Don't think this appears in a plan tree from python
             return df  # pragma: no cover
         elif name == "explode":
-            ((to_explode,),) = options
+            ((to_explode,),) = cast("tuple[tuple[str]]", options)
             index = df.column_names.index(to_explode)
             subset = df.column_names_set - {to_explode}
             return DataFrame.from_table(
@@ -4602,7 +4681,10 @@ class MapFunction(IR):
                 pivotees,
                 variable_name,
                 value_name,
-            ) = options
+            ) = cast(
+                "tuple[Sequence[str], Sequence[str], str, str]",
+                options,
+            )
             npiv = len(pivotees)
             selected = df.select(indices)
             index_columns = [
@@ -4648,7 +4730,7 @@ class MapFunction(IR):
                 stream=df.stream,
             )
         elif name == "row_index":
-            col_name, offset = options
+            col_name, offset = cast("tuple[str, int]", options)
             dtype = schema[col_name]
             step = plc.Scalar.from_py(1, dtype.plc_type, stream=df.stream)
             init = plc.Scalar.from_py(offset, dtype.plc_type, stream=df.stream)
@@ -4662,7 +4744,9 @@ class MapFunction(IR):
             )
             return DataFrame([index_col, *df.columns], stream=df.stream)
         elif name == "hint_sorted":
-            column_names, descending, nulls_last = options
+            column_names, descending, nulls_last = cast(
+                "tuple[Sequence[str], Sequence[bool], Sequence[bool]]", options
+            )
             orders, null_orders = sorting.sort_order(
                 descending,
                 nulls_last=nulls_last,

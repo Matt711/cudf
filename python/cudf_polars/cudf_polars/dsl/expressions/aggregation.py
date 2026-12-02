@@ -10,7 +10,7 @@ import math
 import sys
 from decimal import Decimal
 from functools import partial
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, ClassVar, cast
 
 import polars as pl
 from polars.exceptions import ComputeError
@@ -23,6 +23,8 @@ from cudf_polars.dsl.expressions.literal import Literal
 from cudf_polars.utils.sorting import nulls_at_start
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from rmm.pylibrmm.stream import Stream
 
     from cudf_polars.containers import DataFrame, DataType
@@ -95,13 +97,15 @@ class SortedAgg(Expr):
         self,
         dtype: DataType,
         name: str,
-        options: tuple[Any, ...],
+        options: tuple[object, ...],
         value: Expr,
         *by: Expr,
     ) -> None:
         self.dtype = dtype
         self.name = name
-        stable, nulls_last, descending = options
+        stable, nulls_last, descending = cast(
+            "tuple[bool, Sequence[bool], Sequence[bool]]", options
+        )
         self.options = (stable, tuple(nulls_last), tuple(descending))
         self.children = (value, *by)
         self.is_pointwise = False
@@ -132,7 +136,7 @@ class Agg(Expr):
         self,
         dtype: DataType,
         name: str,
-        options: Any,
+        options: object,
         context: ExecutionContext,
         *children: Expr,
     ) -> None:
@@ -181,10 +185,10 @@ class Agg(Expr):
             req = plc.aggregation.product()
         elif name == "std":
             # TODO: handle nans
-            req = plc.aggregation.std(ddof=options)
+            req = plc.aggregation.std(ddof=cast("int", options))
         elif name == "var":
             # TODO: handle nans
-            req = plc.aggregation.variance(ddof=options)
+            req = plc.aggregation.variance(ddof=cast("int", options))
         elif name == "count":
             req = plc.aggregation.count(
                 null_handling=plc.types.NullPolicy.EXCLUDE
@@ -196,7 +200,9 @@ class Agg(Expr):
                 plc.aggregation.CorrelationType.PEARSON, 1
             )
         elif name == "cov":
-            req = plc.aggregation.covariance(options + 1, options)
+            req = plc.aggregation.covariance(
+                cast("int", options) + 1, cast("int", options)
+            )
         elif name == "m2":  # pragma: no cover; doesn't have a direct polars equivalent
             req = plc.aggregation.m2()
         elif (
@@ -214,7 +220,8 @@ class Agg(Expr):
             if plc.traits.is_timestamp(child.dtype.plc_type):
                 raise NotImplementedError("Quantile with temporal data types")
             req = plc.aggregation.quantile(
-                quantiles=[quantile.value], interp=Agg.interp_mapping[options]
+                quantiles=[cast("float", quantile.value)],
+                interp=Agg.interp_mapping[cast("str", options)],
             )
         else:
             raise NotImplementedError(

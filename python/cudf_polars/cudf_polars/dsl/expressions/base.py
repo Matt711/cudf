@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import enum
 from enum import IntEnum
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
 import pylibcudf as plc
 
@@ -168,7 +168,7 @@ class NamedExpr:
         """Repr of the expression."""
         return f"NamedExpr({self.name}, {self.value})"
 
-    def __eq__(self, other: Any) -> bool:
+    def __eq__(self, other: object) -> bool:
         """Equality of two expressions."""
         return (
             type(self) is type(other)
@@ -176,7 +176,7 @@ class NamedExpr:
             and self.value == other.value
         )
 
-    def __ne__(self, other: Any) -> bool:
+    def __ne__(self, other: object) -> bool:
         """Inequality of expressions."""
         return not self.__eq__(other)
 

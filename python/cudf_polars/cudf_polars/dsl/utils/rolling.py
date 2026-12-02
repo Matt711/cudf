@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import pylibcudf as plc
 
@@ -17,7 +17,8 @@ from cudf_polars.dsl.utils.windows import duration_to_int
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-    from typing import Any
+
+    from polars import _plr as plrs
 
     from cudf_polars.typing import Schema
     from cudf_polars.utils import config
@@ -26,7 +27,7 @@ __all__ = ["rewrite_rolling"]
 
 
 def rewrite_rolling(
-    options: Any,
+    options: plrs._expr_nodes.GroupbyOptions,
     schema: Schema,
     keys: Sequence[expr.NamedExpr],
     aggs: Sequence[expr.NamedExpr],
@@ -71,7 +72,8 @@ def rewrite_rolling(
     This scheme does not permit nested aggregations, so those are
     unsupported.
     """
-    index_name = options.rolling.index_column
+    rolling = cast("plrs._expr_nodes.RollingGroupOptions", options.rolling)
+    index_name = rolling.index_column
     index_dtype = schema[index_name]
     index_col = expr.Col(index_dtype, index_name)
     if (
@@ -95,8 +97,8 @@ def rewrite_rolling(
     else:
         rolling_schema = schema
         apply_post_evaluation = lambda inp: inp  # noqa: E731
-    preceding_ordinal = duration_to_int(plc_index_dtype, *options.rolling.offset)
-    following_ordinal = duration_to_int(plc_index_dtype, *options.rolling.period)
+    preceding_ordinal = duration_to_int(plc_index_dtype, *rolling.offset)
+    following_ordinal = duration_to_int(plc_index_dtype, *rolling.period)
 
     if (n := len(keys)) > 0:
         # Grouped rolling in polars sorts the output by the groups.
@@ -116,7 +118,7 @@ def rewrite_rolling(
             plc_index_dtype,
             preceding_ordinal,
             following_ordinal,
-            options.rolling.closed_window,
+            rolling.closed_window,
             keys,
             aggs,
             options.slice,

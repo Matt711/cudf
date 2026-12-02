@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, NoReturn, cast
+from typing import TYPE_CHECKING, NoReturn
 
 import polars as pl
 
@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 __all__ = ["Literal", "LiteralColumn"]
 
 
-def _freeze_for_hash(value: Any) -> Hashable:
+def _freeze_for_hash(value: object) -> Hashable:
     """
     Convert ``value`` into a process-independent hashable form.
 
@@ -34,15 +34,15 @@ def _freeze_for_hash(value: Any) -> Hashable:
         return tuple(sorted((k, _freeze_for_hash(v)) for k, v in value.items()))
     if isinstance(value, list):
         return tuple(_freeze_for_hash(v) for v in value)
-    return cast("Hashable", value)
+    return value
 
 
 class Literal(Expr):
     __slots__ = ("value",)
     _non_child = ("dtype", "value")
-    value: Any  # Python scalar
+    value: object  # Python scalar
 
-    def __init__(self, dtype: DataType, value: Any) -> None:
+    def __init__(self, dtype: DataType, value: object) -> None:
         self.dtype = dtype
         self.value = value
         self.children = ()

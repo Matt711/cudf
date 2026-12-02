@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from enum import IntEnum, auto
 from io import StringIO
-from typing import TYPE_CHECKING, Any, ClassVar, cast
+from typing import TYPE_CHECKING, ClassVar, cast
 
 import polars as pl  # noqa: TC002 (used at runtime for pl.Struct, pl.Series etc.)
 
@@ -73,7 +73,7 @@ class StructFunction(Expr):
         self,
         dtype: DataType,
         name: StructFunction.Name,
-        options: tuple[Any, ...],
+        options: tuple[object, ...],
         *children: Expr,
     ) -> None:
         self.dtype = dtype

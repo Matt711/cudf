@@ -10,7 +10,7 @@ import re
 import zoneinfo
 from enum import IntEnum, auto
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple, cast
+from typing import TYPE_CHECKING, ClassVar, NamedTuple, cast
 
 import polars as pl
 from polars.exceptions import ComputeError, InvalidOperationError, SchemaError
@@ -22,7 +22,7 @@ from cudf_polars.dsl.expressions.base import ExecutionContext, Expr
 from cudf_polars.dsl.utils.reshape import broadcast
 
 if TYPE_CHECKING:
-    from typing import Self
+    from typing import Literal, Self
 
     from polars import _plr as polars
 
@@ -1241,7 +1241,7 @@ class TemporalFunction(Expr):
         self,
         dtype: DataType,
         name: TemporalFunction.Name,
-        options: tuple[Any, ...],
+        options: tuple[object, ...],
         *children: Expr,
     ) -> None:
         """
@@ -1273,7 +1273,7 @@ class TemporalFunction(Expr):
         self.name = name
         self.children = children
         self.is_pointwise = True
-        self.ambiguous_scalar = None
+        self.ambiguous_scalar: str | None = None
         self.tz_descs: tuple[tuple[str, str] | None, tuple[str, str] | None] = (
             None,
             None,
@@ -1294,7 +1294,7 @@ class TemporalFunction(Expr):
                     f"`{ambiguous.dtype.polars_type}`"
                 )
             if isinstance(ambiguous, Literal):
-                self.ambiguous_scalar = ambiguous.value
+                self.ambiguous_scalar = cast("str | None", ambiguous.value)
                 if self.ambiguous_scalar is not None and self.ambiguous_scalar not in {
                     "earliest",
                     "latest",
@@ -1308,7 +1308,10 @@ class TemporalFunction(Expr):
             from_zone = cast(
                 "pl.Datetime", self.children[0].dtype.polars_type
             ).time_zone
-            self.tz_descs = (_get_tz_desc(from_zone), _get_tz_desc(self.options[0]))
+            self.tz_descs = (
+                _get_tz_desc(from_zone),
+                _get_tz_desc(cast("str | None", self.options[0])),
+            )
         elif (
             self.name in self._LOCAL_FIELDS
             or self.name is TemporalFunction.Name.ToString
@@ -1384,7 +1387,7 @@ class TemporalFunction(Expr):
             )
         if self.name is TemporalFunction.Name.ReplaceTimeZone:
             column, ambiguous = columns
-            non_existent = self.options[1]
+            non_existent = cast("str", self.options[1])
             from_desc, to_desc = self.tz_descs
             stream = df.stream
             if from_desc == to_desc and (
@@ -1571,7 +1574,7 @@ class TemporalFunction(Expr):
             return Column(result, dtype=self.dtype)
         if self.name is TemporalFunction.Name.TimeStamp:
             (column,) = columns
-            (time_unit,) = self.options
+            (time_unit,) = cast("tuple[Literal['ns', 'us', 'ms']]", self.options)
             # Rescale the timestamp to the requested resolution
             df_stream = df.stream
             return column.astype(
@@ -1582,7 +1585,7 @@ class TemporalFunction(Expr):
             return Column(
                 plc.datetime.round_datetimes(
                     column.obj,
-                    self.options[0],
+                    cast("plc.datetime.RoundingFrequency", self.options[0]),
                     stream=df.stream,
                 ),
                 dtype=self.dtype,
@@ -1590,7 +1593,7 @@ class TemporalFunction(Expr):
         elif self.name is TemporalFunction.Name.OffsetBy:
             (column, _) = columns
             # polars adds the ticks with INT64 arithmetic, wrapping on overflow.
-            (ticks,) = self.options
+            (ticks,) = cast("tuple[plc.Column | int]", self.options)
             shifted = _wrapping(
                 plc.binaryop.BinaryOperator.ADD,
                 column.astype(_INT64_DTYPE, stream=df.stream).obj,
@@ -1677,7 +1680,7 @@ class TemporalFunction(Expr):
             )
         elif self.name == TemporalFunction.Name.ToString:
             (column,) = columns
-            (format_string,) = self.options
+            (format_string,) = cast("tuple[str]", self.options)
             if format_string == "":
                 # libcudf doesn't support empty format strings, but polars
                 # returns empty strings for each row in this case

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import dataclasses
 import functools
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import polars as pl
 
@@ -202,7 +202,7 @@ class PerPathValues:
             (tuple(self.df.schema.items()), tuple(self.df.hash_rows().to_list()))
         )
 
-    def __eq__(self, other: Any) -> bool:
+    def __eq__(self, other: object) -> bool:
         """Whether two sets of values agree."""
         return (
             isinstance(other, PerPathValues)
