@@ -482,8 +482,47 @@ def _evaluate_chunk_sync(
     -------
     The resulting table chunk after evaluation.
     """
-    df_in = chunk_to_frame(chunk, ir.children[0], ordering_metadata=ordering_metadata)
-    df = evaluate_ir(ir, df_in, context=ir_context)
+    return _evaluate_chain_sync(
+        chunk, (ir,), ir_context, br, ordering_metadata=ordering_metadata
+    )
+
+
+def _evaluate_chain_sync(
+    chunk: AvailableTableChunk,
+    irs: Sequence[IR],
+    ir_context: IRExecutionContext,
+    br: BufferResource,
+    *,
+    ordering_metadata: OrderingMetadata | None = None,
+) -> AvailableTableChunk:
+    """
+    Apply a chain of IR nodes' do_evaluate to a table chunk (synchronous).
+
+    Each IR node takes the output of the previous one as its only input, so
+    the intermediate results stay DataFrames and only the last one becomes
+    a table chunk.
+
+    Parameters
+    ----------
+    chunk
+        The input table chunk (must be available).
+    irs
+        The IR nodes to evaluate, in evaluation order.
+    ir_context
+        The IR execution context.
+    br
+        The buffer resource for lifetime tracking.
+    ordering_metadata
+        Optional precomputed ordering metadata to synthesize local DataFrame
+        metadata from for the first evaluation.
+
+    Returns
+    -------
+    The resulting table chunk after evaluation.
+    """
+    df = chunk_to_frame(chunk, irs[0].children[0], ordering_metadata=ordering_metadata)
+    for ir in irs:
+        df = evaluate_ir(ir, df, context=ir_context)
     return TableChunk.from_pylibcudf_table(
         df.table, df.stream, exclusive_view=True, br=br
     )
@@ -575,17 +614,14 @@ async def evaluate_chunk(
             ir_context, rank_local_cpu_compute=RankLocalCPUComputeMode.ALWAYS
         )
     with opaque_memory_usage(reservation):
-        for single_ir in irs:
-            available = await ir_context.to_thread(
-                _evaluate_chunk_sync,
-                available,
-                single_ir,
-                ir_context,
-                context.br(),
-                ordering_metadata=ordering_metadata,
-            )
-            ordering_metadata = None
-        return available
+        return await ir_context.to_thread(
+            _evaluate_chain_sync,
+            available,
+            irs,
+            ir_context,
+            context.br(),
+            ordering_metadata=ordering_metadata,
+        )
 
 
 async def allgather_and_reduce(
@@ -732,6 +768,7 @@ async def chunkwise_evaluate(
     input_metadata: ChannelMetadata | None = None,
     handle_empty_input: bool = False,
     tracer: ActorTracer | None = None,
+    fused: Sequence[IR] = (),
 ) -> None:
     """
     Apply IR evaluation chunk-by-chunk.
@@ -761,7 +798,13 @@ async def chunkwise_evaluate(
         it. Use for operations like aggregations that always produce output.
     tracer
         Optional tracer for runtime metrics.
+    fused
+        IR nodes to evaluate before ``ir`` in the same step, in evaluation
+        order. Each takes the previous one's output as its only input, and
+        ``ir`` takes the last one's. ``input_metadata`` then describes the
+        input of the first of them.
     """
+    irs = (*fused, ir)
     await send_metadata(ch_out, context, metadata)
     if tracer is not None and metadata.duplicated:
         tracer.set_duplicated()
@@ -789,18 +832,20 @@ async def chunkwise_evaluate(
         result = await evaluate_chunk(
             context,
             TableChunk.from_message(msg, br=context.br()),
-            ir,
+            *irs,
             ir_context=chunk_ir_context,
             ordering_metadata=input_ordering_metadata,
         )
         await send_chunk(context, ch_out, result, seq_num, tracer=tracer)
 
     if handle_empty_input and not received_any:
-        chunk = empty_table_chunk(ir.children[0], context, ir_context.get_cuda_stream())
+        chunk = empty_table_chunk(
+            irs[0].children[0], context, ir_context.get_cuda_stream()
+        )
         result = await evaluate_chunk(
             context,
             chunk,
-            ir,
+            *irs,
             ir_context=ir_context,
             ordering_metadata=input_ordering_metadata,
         )

@@ -69,6 +69,7 @@ async def default_node_single(
     ch_in: Channel[TableChunk],
     *,
     partitioning_callback: PartitioningCallback | None = None,
+    fused: tuple[IR, ...] = (),
 ) -> None:
     """
     Single-channel default node for rapidsmpf.
@@ -87,6 +88,10 @@ async def default_node_single(
         The input Channel[TableChunk].
     partitioning_callback
         Optional builder for output partitioning metadata.
+    fused
+        Single-input IR nodes below ``ir`` that this node evaluates too, in
+        evaluation order, instead of running each in its own node. ``ch_in``
+        is then the input of ``fused[0]``.
 
     Notes
     -----
@@ -103,10 +108,21 @@ async def default_node_single(
         ir_context = actor_scope.require_ir_context()
         # Recv metadata and prepare output metadata
         metadata_in = await recv_metadata(ch_in, context)
+        fused_metadata = metadata_in
+        for fused_ir in fused:
+            fused_metadata = ChannelMetadata(
+                local_count=fused_metadata.local_count,
+                partitioning=maybe_remap_partitioning(
+                    fused_ir, fused_metadata.partitioning, context=context
+                ),
+                duplicated=fused_metadata.duplicated,
+            )
         partitioning = (
-            partitioning_callback((metadata_in,), context)
+            partitioning_callback((fused_metadata,), context)
             if partitioning_callback is not None
-            else maybe_remap_partitioning(ir, metadata_in.partitioning, context=context)
+            else maybe_remap_partitioning(
+                ir, fused_metadata.partitioning, context=context
+            )
         )
         metadata_out = ChannelMetadata(
             local_count=metadata_in.local_count,
@@ -124,6 +140,7 @@ async def default_node_single(
             input_metadata=metadata_in,
             handle_empty_input=True,
             tracer=tracer,
+            fused=fused,
         )
 
 
@@ -560,12 +577,53 @@ async def fanout_node_unbounded(
             context.br().spill_manager.remove_spill_function(spill_func_id)
 
 
+def _fusable_children(ir: IR, rec: SubNetGenerator) -> tuple[IR, ...]:
+    """
+    Return the chain of single-input nodes below ``ir`` that ``ir`` can evaluate.
+
+    A child joins the chain if it would also get a default single-channel
+    node and ``ir`` is its only consumer. Evaluating the chain in one node
+    saves a channel hop, a memory reservation and a thread hop per chunk
+    for every node in it. The chain is returned in evaluation order.
+    """
+    if rec.state["quent_operator_map"] is not None:
+        # Keep one node per IR node so that every operator is traced.
+        return ()
+    fanout_nodes = rec.state["fanout_nodes"]
+    chain: list[IR] = []
+    child = ir.children[0]
+    while (
+        len(child.children) == 1
+        and child not in fanout_nodes
+        and generate_ir_sub_network.dispatch(type(child)) is _default_sub_network
+    ):
+        chain.append(child)
+        child = child.children[0]
+    return tuple(reversed(chain))
+
+
 @generate_ir_sub_network.register(IR)
-def _(
+def _default_sub_network(
     ir: IR, rec: SubNetGenerator
 ) -> tuple[dict[IR, list[Any]], dict[IR, ChannelManager]]:
     # Default generate_ir_sub_network logic.
     # Use simple pointwise node.
+    if len(ir.children) == 1 and (fused := _fusable_children(ir, rec)):
+        # Evaluate the chain of default single-channel nodes below `ir` here.
+        (bottom,) = fused[0].children
+        nodes, channels = rec(bottom)
+        channels[ir] = ChannelManager(rec.state["context"])
+        nodes[ir] = [
+            default_node_single(
+                rec.state["context"],
+                ir,
+                ir_context_for_node(rec, ir),
+                channels[ir].reserve_input_slot(),
+                channels[bottom].reserve_output_slot(),
+                fused=fused,
+            )
+        ]
+        return nodes, channels
 
     # Process children
     nodes, channels = process_children(ir, rec)
