@@ -5,13 +5,8 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 import polars as pl
 import polars.testing
-
-if TYPE_CHECKING:
-    from typing import Any
 
 
 class ValidationError(AssertionError):
@@ -22,11 +17,11 @@ class ValidationError(AssertionError):
     ----------
     message : str
         The message to display when the validation fails.
-    details : dict[str, Any] | None, optional
+    details : dict[str, object] | None, optional
         Additional details about the validation failure.
     """
 
-    def __init__(self, message: str, details: dict[str, Any] | None = None):
+    def __init__(self, message: str, details: dict[str, object] | None = None):
         super().__init__(message)
         self.message = message
         self.details = details
@@ -155,7 +150,7 @@ def assert_tpch_result_equal(
     None of these rows could be considered equal to ``(a, 0.99)``; the first
     has the wrong key, and the second's value is outside the tolerance.
     """
-    detail: dict[str, Any]
+    detail: dict[str, object]
 
     polars_kwargs: dict[str, bool | float] = {
         "check_row_order": check_row_order,

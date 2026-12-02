@@ -17,7 +17,7 @@ import argparse
 import json
 from pathlib import Path
 from statistics import mean
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, cast
 
 from rapidsmpf.utils.string import format_bytes
 
@@ -29,12 +29,16 @@ _DESCRIPTION = (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Mapping, Sequence
 
-    from cudf_polars.streaming.benchmarks.utils import FailedRecord
+    from cudf_polars.streaming.benchmarks.utils import (
+        FailedRecord,
+        IOSummary,
+        SerializedRecord,
+    )
 
 
-def load_runs(path: Path) -> list[dict[str, Any]]:
+def load_runs(path: Path) -> list[dict[str, object]]:
     """
     Read every run from a results file, without interpreting it.
 
@@ -59,7 +63,14 @@ def load_runs(path: Path) -> list[dict[str, Any]]:
     return runs
 
 
-def iter_records(run: dict[str, Any]) -> Iterator[SuccessRecord | FailedRecord]:
+def _records(
+    run: Mapping[str, object],
+) -> Mapping[int | str, Sequence[SerializedRecord]]:
+    """Return a run's per-iteration records, keyed by query."""
+    return cast("Mapping[int | str, Sequence[SerializedRecord]]", run["records"])
+
+
+def iter_records(run: Mapping[str, object]) -> Iterator[SuccessRecord | FailedRecord]:
     """
     Yield every per-iteration record of a run, ordered by query then iteration.
 
@@ -72,11 +83,11 @@ def iter_records(run: dict[str, Any]) -> Iterator[SuccessRecord | FailedRecord]:
     ------
     The run's per-iteration records.
     """
-    for _, records in sorted(run["records"].items(), key=lambda kv: int(kv[0])):
+    for _, records in sorted(_records(run).items(), key=lambda kv: int(kv[0])):
         yield from map(record_from_dict, records)
 
 
-def print_header(run: dict[str, Any]) -> None:
+def print_header(run: Mapping[str, object]) -> None:
     """
     Print the run's identifying configuration.
 
@@ -91,7 +102,7 @@ def print_header(run: dict[str, Any]) -> None:
     print(f"workers   : {run.get('n_workers')}  iterations={run.get('iterations')}")
 
 
-def print_timings(run: dict[str, Any]) -> None:
+def print_timings(run: Mapping[str, object]) -> None:
     """
     Print min, max and mean duration for each query.
 
@@ -103,7 +114,7 @@ def print_timings(run: dict[str, Any]) -> None:
     print("\nTimings")
     print(f"  {'query':>6}  {'iters':>5}  {'min':>9}  {'max':>9}  {'mean':>9}")
     total = 0.0
-    for query, records in sorted(run["records"].items(), key=lambda kv: int(kv[0])):
+    for query, records in sorted(_records(run).items(), key=lambda kv: int(kv[0])):
         durations = [
             r.duration
             for r in map(record_from_dict, records)
@@ -123,7 +134,7 @@ def print_timings(run: dict[str, Any]) -> None:
 
 def _io_summaries(
     record: SuccessRecord | FailedRecord,
-) -> dict[int, dict[str, Any]]:
+) -> dict[int, IOSummary]:
     """
     Return a record's I/O summaries keyed by rank.
 
@@ -141,7 +152,7 @@ def _io_summaries(
     return {int(rank): s for rank, s in record.io_summaries.items()}
 
 
-def print_io_summaries(run: dict[str, Any]) -> None:
+def print_io_summaries(run: Mapping[str, object]) -> None:
     """
     Print the per-rank I/O summaries, one row per rank per iteration.
 
@@ -186,7 +197,7 @@ def print_io_summaries(run: dict[str, Any]) -> None:
 
     # Skew is what the per-rank view is for, so say it outright rather than
     # leaving it to be eyeballed across rows.
-    by_iteration: dict[tuple[Any, Any], list[int]] = {}
+    by_iteration: dict[tuple[int, int], list[int]] = {}
     for query, iteration, _, s in rows:
         by_iteration.setdefault((query, iteration), []).append(s["bytes_read"])
     shared = {k: v for k, v in by_iteration.items() if len(v) > 1}

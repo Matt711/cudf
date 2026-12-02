@@ -25,7 +25,15 @@ from datetime import UTC, datetime
 from pathlib import Path
 from statistics import mean
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, ClassVar, Literal
+from typing import (
+    TYPE_CHECKING,
+    ClassVar,
+    Literal,
+    NotRequired,
+    TypedDict,
+    Unpack,
+    cast,
+)
 
 import nvtx
 
@@ -96,14 +104,109 @@ except ImportError:
     CUDF_POLARS_AVAILABLE = False
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Mapping, Sequence
 
     from cudf_polars.engine.options import StreamingOptions
     from cudf_polars.quent import QuentConfig
     from cudf_polars.quent._export import BrowserBundleInfo
+    from cudf_polars.streaming.benchmarks.pdsds import (
+        PDSDSDuckDBQueries,
+        PDSDSPolarsQueries,
+    )
+    from cudf_polars.streaming.benchmarks.pdsh import PDSHDuckDBQueries, PDSHQueries
     from cudf_polars.streaming.explain import PartitionPlanRow
 
-POLARS_VALIDATION_OPTIONS: dict[str, Any] = {
+type JSON = bool | int | float | str | list[JSON] | dict[str, JSON] | None
+
+
+class ValidationOptions(TypedDict):
+    """Options controlling how a result is compared to the expected answer."""
+
+    check_row_order: bool
+    check_column_order: bool
+    check_dtypes: bool
+    check_exact: bool
+    rel_tol: float
+    abs_tol: float
+
+
+class IOBackendTotals(TypedDict):
+    """What one kvikio backend carried, as read by the results report."""
+
+    num_ops: int
+
+
+class IOSummary(TypedDict):
+    """One rank's kvikio I/O summary, as read by the results report."""
+
+    num_ops: int
+    bytes_read: int
+    busy_ns: int
+    busy_fraction: float
+    busy_bytes_per_sec: float
+    by_backend: dict[str, IOBackendTotals]
+
+
+class SerializedValidationResult(TypedDict):
+    """A :class:`ValidationResult` after :func:`dataclasses.asdict`."""
+
+    status: Literal["Passed", "Failed"]
+    message: str | None
+    details: dict[str, object] | None
+
+
+class SerializedRecord(TypedDict, total=False):
+    """An iteration record after :func:`dataclasses.asdict`, or read back from JSON."""
+
+    query: int
+    iteration: int
+    status: Literal["success", "error"]
+    duration: float
+    statistics: dict[str, dict[str, int | float]] | None
+    io_summaries: dict[str, IOSummary] | None
+    validation_result: SerializedValidationResult | None
+    traceback: str
+
+
+class SerializedStreamingOptions(TypedDict):
+    """The streaming options of a serialized run."""
+
+    rapidsmpf: dict[str, str]
+    executor: dict[str, object]
+    engine: dict[str, str]
+
+
+class SerializedRun(TypedDict):
+    """The output of :meth:`RunConfig.serialize`, one run of a results file."""
+
+    engine_name: str
+    queries: list[int]
+    query_set: str
+    dataset_path: str
+    scale_factor: int | float
+    suffix: str
+    qualification: bool
+    query_mode: str
+    sql_directory: str | None
+    frontend: str
+    iterations: int
+    io_mode: str
+    collect_traces: bool
+    n_workers: int
+    extra_info: dict[str, JSON]
+    run_id: str
+    timestamp: str
+    command_line: str
+    streaming_options: SerializedStreamingOptions
+    records: dict[int | str, list[SerializedRecord]]
+    versions: dict[str, object]
+    hardware: dict[str, object]
+    validation_method: dict[str, object] | None
+    roles: list[dict[str, object]]
+    config_options: NotRequired[dict[str, Mapping[str, object]]]
+
+
+POLARS_VALIDATION_OPTIONS: ValidationOptions = {
     "check_row_order": True,
     "check_column_order": True,
     "check_dtypes": True,
@@ -152,7 +255,7 @@ class RunOptions:
         )
 
 
-def get_validation_options(run_options: RunOptions) -> dict[str, Any]:
+def get_validation_options(run_options: RunOptions) -> ValidationOptions:
     """Get validation options dict from RunOptions."""
     return {
         **POLARS_VALIDATION_OPTIONS,
@@ -254,7 +357,7 @@ class ValidationResult:
 
     status: Literal["Passed", "Failed"]
     message: str | None
-    details: dict[str, Any] | None = None
+    details: dict[str, object] | None = None
 
     @classmethod
     def from_error(cls, error: Exception) -> ValidationResult:
@@ -311,7 +414,7 @@ class ValidationMethod:
 
     expected_source: Literal["polars-cpu", "duckdb", "duckdb-disk"]
     comparison_method: Literal["polars"]
-    comparison_options: dict[str, Any]
+    comparison_options: ValidationOptions
     expected_location: str | None
 
     def expected_file(self, q_id: int) -> str:
@@ -339,8 +442,8 @@ class SuccessRecord:
     query: int
     iteration: int
     duration: float
-    statistics: dict[str, Any] | None = None
-    io_summaries: dict[str, dict[str, Any]] | None = None
+    statistics: dict[str, dict[str, int | float]] | None = None
+    io_summaries: dict[str, IOSummary] | None = None
     validation_result: ValidationResult | None = None
     status: Literal["success"] = "success"
 
@@ -350,8 +453,8 @@ class SuccessRecord:
         query: int,
         iteration: int,
         duration: float,
-        statistics: dict[str, Any] | None = None,
-        io_summaries: dict[str, dict[str, Any]] | None = None,
+        statistics: dict[str, dict[str, int | float]] | None = None,
+        io_summaries: dict[str, IOSummary] | None = None,
     ) -> SuccessRecord:
         """Create a Record from plain data."""
         return cls(
@@ -552,7 +655,7 @@ def _infer_scale_factor(name: str, path: str | Path, suffix: str) -> int | float
         raise ValueError(f"Invalid benchmark script name: '{name}'.")
 
 
-def record_from_dict(data: dict[str, Any]) -> SuccessRecord | FailedRecord:
+def record_from_dict(data: SerializedRecord) -> SuccessRecord | FailedRecord:
     """
     Read one iteration record back from its serialized form.
 
@@ -635,7 +738,7 @@ class RunConfig:
 
     # Metadata / output (populated at runtime)
     n_workers: int = 1
-    extra_info: dict[str, Any] = dataclasses.field(default_factory=dict)
+    extra_info: dict[str, JSON] = dataclasses.field(default_factory=dict)
     versions: PackageVersions = dataclasses.field(
         default_factory=PackageVersions.collect
     )
@@ -659,10 +762,12 @@ class RunConfig:
             )
 
         # Update `extra_info.environment` with the captured environment variables.
-        self.extra_info.setdefault("environment", {})
+        environment = cast(
+            "dict[str, JSON]", self.extra_info.setdefault("environment", {})
+        )
         for var in self.capture_env_vars.split(","):
             var_ = var.strip()
-            self.extra_info["environment"][var_] = os.environ.get(var_)
+            environment[var_] = os.environ.get(var_)
 
     @classmethod
     def from_args(cls, args: argparse.Namespace) -> RunConfig:
@@ -784,7 +889,7 @@ class RunConfig:
 
     def serialize(
         self, engine: pl.GPUEngine | None, quent_archive: Path | None
-    ) -> dict[str, Any]:
+    ) -> SerializedRun:
         """
         Serialize the run config to a dictionary.
 
@@ -803,7 +908,7 @@ class RunConfig:
         roles = list(self.roles)
         if quent_archive is not None:
             roles.append(QuentRole(filename=quent_archive.name))
-        result: dict[str, Any] = {
+        result: SerializedRun = {
             "engine_name": self.engine_name,
             "queries": self.queries,
             "query_set": self.query_set,
@@ -832,7 +937,8 @@ class RunConfig:
                 "engine": {k: str(v) for k, v in opts.to_engine_options().items()},
             },
             "records": {
-                k: [dataclasses.asdict(r) for r in v] for k, v in self.records.items()
+                k: [cast("SerializedRecord", dataclasses.asdict(r)) for r in v]
+                for k, v in self.records.items()
             },
             "versions": dataclasses.asdict(self.versions),
             "hardware": dataclasses.asdict(self.hardware),
@@ -844,20 +950,17 @@ class RunConfig:
         if engine is not None:
             config_options = ConfigOptions.from_polars_engine(engine)
             config_options = config_options.drop_unserializable()
-            extra = {
-                "config_options": dataclasses.asdict(
-                    config_options, dict_factory=ConfigOptions.dict_factory
-                ),
-            }
+            config_dict = dataclasses.asdict(
+                config_options, dict_factory=ConfigOptions.dict_factory
+            )
+            # discard unserializable / unnecessary UUIDs
+            config_dict["executor"].pop("quent_context", None)
+            extra: dict[str, Mapping[str, object]] = {"config_options": config_dict}
 
             if isinstance(engine, StreamingEngine):
                 extra["rapidsmpf_options"] = engine.rapidsmpf_options.get_strings()
 
             result["config_options"] = extra
-            # discard unserializable / unnecessary UUIDs
-            result["config_options"]["config_options"]["executor"].pop(
-                "quent_context", None
-            )
 
         return result
 
@@ -898,10 +1001,10 @@ class RunConfig:
 
 
 def get_executor_options(
-    run_config: RunConfig, benchmark: Any = None
-) -> dict[str, Any]:
+    run_config: RunConfig, benchmark: object = None
+) -> dict[str, object]:
     """Generate executor_options for GPUEngine."""
-    executor_options: dict[str, Any] = (
+    executor_options: dict[str, object] = (
         run_config.streaming_options.to_executor_options()
     )
     if run_config.collect_traces:
@@ -1040,7 +1143,9 @@ def validate_result(
     sort_by: list[tuple[str, bool]] | None,
     limit: int | None = None,
     sort_keys: list[tuple[pl.Expr, bool]] | None = None,
-    **kwargs: Any,
+    *,
+    nulls_last: bool = True,
+    **kwargs: Unpack[ValidationOptions],
 ) -> ValidationResult:
     """
     Validate the computed result against the expected answer.
@@ -1059,6 +1164,7 @@ def validate_result(
             sort_by=sort_by,
             limit=limit,
             sort_keys=sort_keys,
+            nulls_last=nulls_last,
             **kwargs,
         )
     except Exception as e:
@@ -1186,7 +1292,13 @@ class SQLQueries:
         return query
 
 
-def _collect_statistics(engine: pl.GPUEngine | None) -> dict[str, Any] | None:
+type DuckDBQueries = PDSHDuckDBQueries | type[PDSDSDuckDBQueries] | SQLQueryFiles
+type BenchmarkQueries = type[PDSHQueries] | type[PDSDSPolarsQueries] | SQLQueries
+
+
+def _collect_statistics(
+    engine: pl.GPUEngine | None,
+) -> dict[str, dict[str, int | float]] | None:
     """Gather + clear per-rank rapidsmpf statistics into a merged dict."""
     if engine is None:
         return None
@@ -1197,7 +1309,7 @@ def _collect_statistics(engine: pl.GPUEngine | None) -> dict[str, Any] | None:
 
 def _collect_io_summaries(
     engine: pl.GPUEngine | None,
-) -> dict[str, dict[str, Any]] | None:
+) -> dict[str, IOSummary] | None:
     """Gather + clear kvikio I/O statistics, keyed by rank."""
     if engine is None:
         return None
@@ -1206,7 +1318,7 @@ def _collect_io_summaries(
     # String keys, since the record is written as JSON. Empty when no rank is
     # counting, which the report reads as "not collected".
     summaries = {
-        str(rank): dataclasses.asdict(summary)
+        str(rank): cast("IOSummary", dataclasses.asdict(summary))
         for rank, summary in engine.gather_io_summary(clear=True).items()
     }
     return summaries or None
@@ -1220,7 +1332,7 @@ def run_polars_query_iteration(
     run_options: RunOptions,
     engine: pl.GPUEngine | None,
     expected: pl.DataFrame | None,
-    query_result: Any,
+    query_result: QueryResult,
     prepare_validation_result: Callable[[pl.DataFrame], pl.DataFrame] | None = None,
     result_casts: list[pl.Expr] | None = None,
 ) -> SuccessRecord:
@@ -1280,7 +1392,7 @@ def run_polars_query_iteration(
 def run_polars_query(
     q_id: int,
     query_result: QueryResult,
-    benchmark: Any,
+    benchmark: BenchmarkQueries,
     run_config: RunConfig,
     run_options: RunOptions,
     engine: pl.GPUEngine | None,
@@ -1421,7 +1533,7 @@ def run_polars_query(
 
 
 def _run_query_loop(
-    benchmark: Any,
+    benchmark: BenchmarkQueries,
     run_options: RunOptions,
     run_config: RunConfig,
     engine: pl.GPUEngine | None,
@@ -1534,7 +1646,7 @@ def _finalize_benchmark_run(
     run_config: RunConfig,
     validation_failures: list[int],
     query_failures: list[tuple[int, int]],
-    serializable_engine_config: dict[str, Any],
+    serializable_engine_config: Mapping[str, object],
     startup_duration_ms: float | None,
     shutdown_duration_ms: float | None,
     artifact_error: Exception | None = None,
@@ -1593,7 +1705,7 @@ def _finalize_benchmark_run(
 
 
 def run_polars_cpu(
-    benchmark: Any,
+    benchmark: BenchmarkQueries,
     args: argparse.Namespace,
     run_config: RunConfig,
     numeric_type: str,
@@ -1624,16 +1736,16 @@ def run_polars_cpu(
 
 
 def run_polars_in_memory(
-    benchmark: Any,
+    benchmark: BenchmarkQueries,
     args: argparse.Namespace,
     run_config: RunConfig,
-    parquet_options: dict[str, Any],
+    parquet_options: dict[str, object],
     numeric_type: str,
     date_type: str,
 ) -> None:
     """Run benchmark queries using a single-process GPU in-memory engine."""
     run_options = RunOptions.from_args(args)
-    engine_options = {
+    engine_options: dict[str, object] = {
         **run_config.streaming_options.to_engine_options(),
         "parquet_options": parquet_options,
     }
@@ -1641,7 +1753,7 @@ def run_polars_in_memory(
     start_time_begin = time.monotonic()
     engine = pl.GPUEngine(
         executor="in-memory",
-        **engine_options,
+        **engine_options,  # type: ignore[arg-type]
     )
     startup_duration_ms = _elapsed_ms(start_time_begin)
     records, validation_failures, query_failures = _run_query_loop(
@@ -1667,10 +1779,10 @@ def run_polars_in_memory(
 
 
 def run_polars_spmd(
-    benchmark: Any,
+    benchmark: BenchmarkQueries,
     args: argparse.Namespace,
     run_config: RunConfig,
-    parquet_options: dict[str, Any],
+    parquet_options: dict[str, object],
     numeric_type: str,
     date_type: str,
 ) -> None:
@@ -1681,7 +1793,7 @@ def run_polars_spmd(
     executor_options = get_executor_options(run_config, benchmark=benchmark)
     # "cluster" is reserved — SPMDEngine sets it
     executor_options.pop("cluster", None)
-    engine_options = {
+    engine_options: dict[str, object] = {
         **run_config.streaming_options.to_engine_options(),
         "parquet_options": parquet_options,
     }
@@ -1753,10 +1865,10 @@ def run_polars_spmd(
 
 
 def run_polars_ray(
-    benchmark: Any,
+    benchmark: BenchmarkQueries,
     args: argparse.Namespace,
     run_config: RunConfig,
-    parquet_options: dict[str, Any],
+    parquet_options: dict[str, object],
     numeric_type: str,
     date_type: str,
 ) -> None:
@@ -1767,12 +1879,12 @@ def run_polars_ray(
     executor_options = get_executor_options(run_config, benchmark=benchmark)
     # "cluster" is reserved — RayEngine sets it
     executor_options.pop("cluster", None)
-    engine_options: dict[str, Any] = {
+    engine_options: dict[str, object] = {
         **run_config.streaming_options.to_engine_options(),
         "parquet_options": parquet_options,
     }
     engine_options.setdefault("raise_on_fail", True)
-    ray_init_options: dict[str, Any] = {}
+    ray_init_options: dict[str, object] = {}
     if run_config.connect is not None:
         ray_init_options["address"] = run_config.connect
     if run_config.num_gpus is not None:
@@ -1829,10 +1941,10 @@ def run_polars_ray(
 
 
 def run_polars_dask(
-    benchmark: Any,
+    benchmark: BenchmarkQueries,
     args: argparse.Namespace,
     run_config: RunConfig,
-    parquet_options: dict[str, Any],
+    parquet_options: dict[str, object],
     numeric_type: str,
     date_type: str,
 ) -> None:
@@ -1845,7 +1957,7 @@ def run_polars_dask(
     executor_options = get_executor_options(run_config, benchmark=benchmark)
     # "cluster" is reserved — DaskEngine sets it
     executor_options.pop("cluster", None)
-    engine_options: dict[str, Any] = {
+    engine_options: dict[str, object] = {
         **run_config.streaming_options.to_engine_options(),
         "parquet_options": parquet_options,
     }
@@ -1915,7 +2027,7 @@ def _write_quent_traces(
     run_id: uuid.UUID,
     *,
     quent_archive: Path,
-    serializable_engine_config: dict[str, Any],
+    serializable_engine_config: Mapping[str, object],
 ) -> Exception | None:
     """
     Write the Quent ZIP, then the browser bundle derived from that ZIP.
@@ -1948,17 +2060,17 @@ def _check_quent_output_root(export_root: Path, run_id: uuid.UUID) -> None:
 
 
 def _add_browser_bundle_metadata(
-    serializable_engine_config: dict[str, Any],
+    serializable_engine_config: Mapping[str, object],
     bundle: BrowserBundleInfo,
 ) -> None:
     """Add a generated browser bundle to benchmark output metadata."""
     recorded = dataclasses.asdict(bundle)
     path = Path(recorded.pop("path"))
     role = QuentBrowserRole(filename=path.name, **recorded)
-    serializable_engine_config["roles"].append(dataclasses.asdict(role))
-    serializable_engine_config["extra_info"]["quent-browser-bundle"] = str(
-        path.absolute()
-    )
+    roles = cast("list[dict[str, object]]", serializable_engine_config["roles"])
+    extra_info = cast("dict[str, JSON]", serializable_engine_config["extra_info"])
+    roles.append(dataclasses.asdict(role))
+    extra_info["quent-browser-bundle"] = str(path.absolute())
 
 
 PDSDS_TABLE_NAMES: list[str] = [
@@ -2000,9 +2112,9 @@ PDSH_TABLE_NAMES: list[str] = [
 ]
 
 
-def _make_duckdb_config(run_config: RunConfig | None) -> dict[str, Any]:
+def _make_duckdb_config(run_config: RunConfig | None) -> dict[str, int | str | None]:
     """Build a DuckDB connection config dict from a RunConfig."""
-    config: dict[str, Any] = {
+    config: dict[str, int | str | None] = {
         "threads": run_config.duckdb_threads
         if (run_config and run_config.duckdb_threads is not None)
         else os.cpu_count(),
@@ -2084,7 +2196,7 @@ def execute_duckdb_query(
         return result
 
 
-def run_duckdb(duckdb_queries_cls: Any, args: argparse.Namespace) -> None:
+def run_duckdb(duckdb_queries_cls: DuckDBQueries, args: argparse.Namespace) -> None:
     """Run the benchmark with DuckDB."""
     vars(args).update({"query_set": duckdb_queries_cls.name})
     run_options = RunOptions.from_args(args)
@@ -2198,7 +2310,7 @@ def check_input_data_type(
     return num_type, date_type
 
 
-def _query_type(num_queries: int) -> Any:
+def _query_type(num_queries: int) -> Callable[[str | int], list[int]]:
     def parse(query: str | int) -> list[int]:
         if isinstance(query, int):
             return [query]
@@ -2514,7 +2626,7 @@ def build_parser(num_queries: int = 22) -> argparse.ArgumentParser:
 
 
 def parse_args(
-    args: Any = None,
+    args: Sequence[str] | None = None,
     num_queries: int = 22,
     parser: argparse.ArgumentParser | None = None,
 ) -> argparse.Namespace:
@@ -2569,7 +2681,7 @@ def parse_args(
     return parsed_args
 
 
-def run_polars(benchmark: Any, args: argparse.Namespace) -> None:
+def run_polars(benchmark: BenchmarkQueries, args: argparse.Namespace) -> None:
     """Run the queries using the given benchmark and frontend."""
     if args.query_mode is QueryMode.SQL:
         benchmark = SQLQueries(benchmark.name, args.sql_directory)
@@ -2631,7 +2743,7 @@ def run_polars(benchmark: Any, args: argparse.Namespace) -> None:
                 "Unset CUDA_VISIBLE_DEVICES or use it directly to control GPU visibility."
             )
 
-    parquet_options: dict[str, Any] = {}
+    parquet_options: dict[str, object] = {}
     numeric_type, date_type = check_input_data_type(run_config)
     match args.frontend:
         case "dask":
