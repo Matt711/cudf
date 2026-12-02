@@ -8,7 +8,6 @@ import dataclasses
 import functools
 import itertools
 import math
-import os
 import statistics
 import threading
 from collections import OrderedDict, defaultdict
@@ -1322,7 +1321,7 @@ def _file_identity(path: str, size: int | None) -> tuple[Any, ...] | None:
     """Return a key that changes when the file at ``path`` changes, or None."""
     if "://" not in path:
         try:
-            st = os.stat(path)
+            st = Path(path).stat()
         except OSError:
             return None
         return (path, st.st_size, st.st_mtime_ns)
